@@ -1,0 +1,13 @@
+/upstream/
+/build/
+/dist/
+/obj*/
+**/bin/
+**/obj/
+__pycache__/
+*.user
+*.pfx
+*.key
+*.log
+.env*
+!*.example

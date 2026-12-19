@@ -1,0 +1,77 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: MIT -->
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src chrome: resource:; script-src chrome: resource:; style-src chrome: resource:; object-src 'none'" />
+  <title>Nullfox の設定</title>
+  <link rel="stylesheet" href="chrome://global/skin/in-content/common.css" />
+  <link rel="stylesheet" href="chrome://nullfox/content/settings.css" />
+  <script type="module" src="chrome://nullfox/content/settings.mjs"></script>
+</head>
+<body>
+<main>
+  <header><h1>Nullfox の設定</h1><p>VPN接続とダウンロードの動作を管理します。</p></header>
+  <nav aria-label="設定の項目"><a href="#vpn">VPN</a><a href="#downloads">ダウンロード</a></nav>
+  <section id="vpn" aria-labelledby="vpn-title">
+    <h2 id="vpn-title">VPN</h2>
+    <p>Firefoxの通信をVPNに転送します。OSの既定ゲートウェイは変更しません。VPNの利用中はWebRTC・HTTP/3・WebTransportを停止し、DNSもVPN内で解決します。</p>
+    <p id="vpn-status" role="status" aria-live="polite">未接続</p>
+    <div class="toolbar">
+      <label for="profiles">プロファイル</label><select id="profiles"></select>
+      <button id="connect" class="primary">接続</button><button id="disconnect">切断</button>
+      <button id="release">VPN保護を解除</button>
+    </div>
+    <div class="toolbar"><button id="add">新規作成</button><button id="remove">削除</button></div>
+    <p id="readonly" class="notice" hidden="hidden">接続中のプロファイルです。設定の確認のみできます。</p>
+    <form id="profile-form">
+    <fieldset id="profile-fields"><legend>接続設定</legend>
+      <div class="fields">
+        <label for="name">名前</label><input id="name" required="required" maxlength="160" />
+        <label for="protocol">方式</label><select id="protocol"><option value="ikev2">IKEv2/IPsec PSK</option><option value="l2tp">L2TP/IPsec PSK · MSCHAP-v2</option></select>
+        <label for="server">VPNサーバー</label><input id="server" required="required" autocomplete="off" />
+        <label for="endpointAddress">接続先IPv4（任意）</label><input id="endpointAddress" autocomplete="off" placeholder="DNSによる接続先の解決を省略" />
+        <label for="psk">事前共有鍵（PSK）</label><input id="psk" type="password" autocomplete="new-password" placeholder="保存済みの場合、空欄で維持" />
+        <label for="localIdentity">ローカルIPsec ID</label><input id="localIdentity" autocomplete="off" />
+        <label for="serverIdentity">サーバーIPsec ID（任意）</label><input id="serverIdentity" autocomplete="off" />
+        <label for="userName">PPPユーザー名</label><input id="userName" autocomplete="off" />
+        <label for="password">PPPパスワード</label><input id="password" type="password" autocomplete="new-password" placeholder="保存済みの場合、空欄で維持" />
+        <label for="dns">VPN内DNS IPv4（任意）</label><input id="dns" placeholder="未指定の場合はVPNの通知値を使用（カンマ区切り）" />
+        <label for="mtu">MTU（バイト）</label><input id="mtu" type="number" min="576" max="1400" required="required" />
+        <label for="dpdSeconds">DPD / Keep-Alive（秒）</label><input id="dpdSeconds" type="number" min="5" max="600" required="required" />
+        <label for="childRekeySeconds">IPsec SAリキー（秒）</label><input id="childRekeySeconds" type="number" min="60" max="86400" required="required" />
+        <label for="ikeRekeySeconds">IKE SAリキー（秒）</label><input id="ikeRekeySeconds" type="number" min="300" max="604800" required="required" />
+        <label for="dhGroup">鍵交換グループ</label><select id="dhGroup"><option value="14">DH14 · MODP 2048</option><option value="19">DH19 · P-256（IKEv2）</option><option value="20">DH20 · P-384（IKEv2）</option><option value="2">DH2 · MODP 1024（L2TP）</option></select>
+        <label for="ikeCipher">L2TPの暗号方式</label><select id="ikeCipher"><option value="Aes128">AES-CBC 128</option><option value="Aes256">AES-CBC 256</option></select>
+        <label for="ikeIntegrity">L2TPの認証方式</label><select id="ikeIntegrity"><option value="Sha1">HMAC-SHA-1</option><option value="Sha256">HMAC-SHA-256</option></select>
+        <label for="includedNetworks">VPN内の宛先（CIDR）</label><textarea id="includedNetworks" rows="2" placeholder="既定ルートがオフの場合、転送するIPv4ネットワークを指定"></textarea>
+      </div>
+      <label class="check"><input id="defaultRoute" type="checkbox" />VPN内でデフォルトルートを使用する（すべてのIPv4宛先）</label>
+      <p class="hint">オフの場合は指定したCIDRだけに転送し、それ以外のFirefoxの通信を遮断します。いずれの場合もOSのルートは変更しません。</p>
+      <label class="check"><input id="autoReconnect" type="checkbox" />切断時に自動で再接続する</label>
+      <label class="check"><input id="startup" type="checkbox" />Nullfox起動時に接続する</label>
+      <label class="check"><input id="killSwitch" type="checkbox" />切断後も通信の遮断を維持する（キルスイッチ）</label>
+      <p class="hint">認証情報はブラウザーのログイン保管庫で暗号化して保存します。VPN接続先のホスト名だけは接続前にOSで解決します。固定IPv4を指定するとこの問い合わせを省略できます。</p>
+      <button id="save" type="submit" class="primary">プロファイルを保存</button>
+    </fieldset>
+    </form>
+  </section>
+  <section id="downloads" aria-labelledby="downloads-title">
+    <h2 id="downloads-title">ダウンロード</h2>
+    <label class="check switch"><input id="null-mode" type="checkbox" role="switch" />受信したファイルを保存せず破棄する（nullモード）</label>
+    <p class="hint">ダウンロードごとに開始前の警告を表示します。ハッシュ値はダウンロード一覧で確認できます。</p>
+    <fieldset><legend>計算するハッシュ（複数選択）</legend><div id="hashes" class="hashes"></div></fieldset>
+    <p class="hint">MD5・SHA-1・CRCは互換性や転送確認向けです。ファイルの真正性を確認する場合は、信頼できる配布元の値と照合してください。</p>
+    <div class="fields">
+      <label for="retries">自動リトライ回数</label><input id="retries" type="number" min="0" max="20" />
+      <label for="backoffMs">最初の待機時間（ミリ秒）</label><input id="backoffMs" type="number" min="100" max="60000" />
+      <label for="maxBackoffMs">最大待機時間（ミリ秒）</label><input id="maxBackoffMs" type="number" min="100" max="600000" />
+      <label for="timeoutMs">無通信タイムアウト（ミリ秒）</label><input id="timeoutMs" type="number" min="1000" max="3600000" />
+      <label for="failedFiles">エラーファイルの処理</label><select id="failedFiles"><option value="keep">部分ファイルを維持</option><option value="delete">部分ファイルを削除</option><option value="quarantine">.failed に変更して保持</option></select>
+    </div>
+    <p class="hint">リトライは指数バックオフとジッターを使います。再開できないGET転送は最初から取得し直します。nullモードの再開状態はメモリー内だけに保持し、ブラウザー終了時に破棄します。</p>
+  </section>
+  <p id="feedback" role="alert" aria-live="assertive"></p>
+</main>
+</body>
+</html>

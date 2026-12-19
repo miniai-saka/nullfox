@@ -1,0 +1,158 @@
+name: Build Nullfox
+on:
+  workflow_dispatch:
+    inputs:
+      live_vpn:
+        description: Run private VPN interoperability checks
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: nullfox-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: python3 ci/check.py
+      - name: Validate patches against pinned upstream
+        run: python3 ci/apply_overlay.py "$RUNNER_TEMP/patch-check" --fetch
+      - name: Check modified JavaScript
+        run: |
+          node --check "$RUNNER_TEMP/patch-check/toolkit/components/downloads/DownloadCore.sys.mjs"
+          node --check "$RUNNER_TEMP/patch-check/browser/components/downloads/DownloadsViewUI.sys.mjs"
+  native:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+            suffix: .exe
+          - os: ubuntu-24.04
+            rid: linux-x64
+            suffix: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: 1.27.x
+          cache: false
+      - name: Test TCP/IP relay policy
+        working-directory: native/netstack
+        run: go test -race ./...
+      - name: Build native helper
+        run: dotnet publish native/Nullfox.Helper -c Release -r ${{ matrix.rid }} -p:PublishAot=true -p:StripSymbols=true -p:IlcOptimizationPreference=Speed -o build/native
+      - name: Build portable launcher
+        run: dotnet publish native/Nullfox.Launcher -c Release -r ${{ matrix.rid }} -p:StripSymbols=true -o build/launcher
+      - name: Build user-space TCP/IP stack
+        working-directory: native/netstack
+        shell: bash
+        run: go build -trimpath -ldflags="-s -w" -o ../../build/native/nullfox-net${{ matrix.suffix }} .
+      - name: Functional crypto and hash tests
+        shell: bash
+        run: ./build/native/nullfox-helper${{ matrix.suffix }} self-test
+      - name: Stage runtime and license texts
+        shell: bash
+        run: |
+          cp build/launcher/nullfox-portable${{ matrix.suffix }} build/native/
+          rm -f build/native/*.dbg build/native/*.pdb
+          python ci/collect_licenses.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: native-${{ matrix.rid }}
+          path: build/native/
+          retention-days: 3
+          compression-level: 0
+  vpn:
+    needs: native
+    if: inputs.live_vpn
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-${{ matrix.rid }}
+          path: build/native
+      - name: Test private VPN endpoints without logging credentials
+        env:
+          NULLFOX_TEST_PROFILES: ${{ secrets.NULLFOX_TEST_PROFILES }}
+        run: python ci/verify_vpn.py
+  firefox:
+    needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    env:
+      MOZ_TELEMETRY_REPORTING: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Recover runner disk
+        if: runner.os == 'Linux'
+        run: sudo -E python3 ci/clean_runner.py
+      - name: Recover runner disk
+        if: runner.os == 'Windows'
+        run: python ci/clean_runner.py
+      - name: Install Linux build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential libgtk-3-dev libdbus-glib-1-dev libxt-dev libasound2-dev nasm yasm libpulse-dev libx11-xcb-dev libdrm-dev libgbm-dev libxrandr-dev xvfb 7zip
+      - name: Install MozillaBuild
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'MozillaBuildSetup.exe'
+          Invoke-WebRequest 'https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe' -OutFile $installer
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw 'MozillaBuild installation failed' }
+          Remove-Item -LiteralPath $installer
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-${{ matrix.rid }}
+          path: build/native
+      - name: Restore executable permissions
+        if: runner.os == 'Linux'
+        run: chmod +x build/native/nullfox-*
+      - name: Build pinned Firefox source
+        run: python ci/build_firefox.py
+      - name: Run browser integration checks
+        run: python ci/verify_browser.py
+      - name: Package portable executable with 7-Zip ultra
+        run: python ci/package.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: nullfox-${{ matrix.rid }}
+          path: dist/*.7z
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

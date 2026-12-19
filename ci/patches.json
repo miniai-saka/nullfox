@@ -1,0 +1,282 @@
+{
+  "browser/components/moz.build": {
+    "sha256": "030bc7fd22a6597e673468f383521dc6e3d7da2739e19f6f3f4356384bacffe8",
+    "edits": [
+      {
+        "before": "    \"newtab\",",
+        "after": "    \"newtab\",\n    \"nullfox\",",
+        "count": 1
+      }
+    ]
+  },
+  "browser/components/BrowserGlue.sys.mjs": {
+    "sha256": "13d8ec98991a3c346562ae025d2cbb2e0552a6f226595fd78c95dbf91cc0a17c",
+    "edits": [
+      {
+        "before": "  _init: function BG__init() {",
+        "after": "  _init: function BG__init() {\n    ChromeUtils.importESModule(\"resource:///modules/NullfoxService.sys.mjs\").NullfoxService.init();",
+        "count": 1
+      }
+    ]
+  },
+  "browser/components/preferences/preferences.xhtml": {
+    "sha256": "4dda21b848a33edd583b818f94e216547b9e56c37b9e36af9b5666eafcb9f6aa",
+    "edits": [
+      {
+        "before": "      <!-- Footer links -->",
+        "after": "      <html:moz-page-nav-button id=\"nullfoxSettingsButton\"\n        slot=\"secondary-nav\" label=\"Nullfox VPN / ダウンロード\"\n        href=\"chrome://nullfox/content/settings.xhtml\"\n        iconsrc=\"chrome://global/skin/icons/settings.svg\" />\n      <!-- Footer links -->",
+        "count": 1
+      }
+    ]
+  },
+  "modules/libpref/init/StaticPrefList.yaml": {
+    "sha256": "7526de88bab560b3cda858117ae7cb62130d6c05525560ab09e69d431dc5eef8",
+    "edits": [
+      {
+        "before": "# Prefs starting with \"page_load.\"",
+        "after": "# Prefs starting with \"nullfox.\"\n#---------------------------------------------------------------------------\n\n- name: nullfox.vpn.armed\n  type: RelaxedAtomicBool\n  value: false\n  mirror: always\n\n- name: nullfox.vpn.broker_port\n  type: RelaxedAtomicUint32\n  value: 0\n  mirror: always\n\n#---------------------------------------------------------------------------\n# Prefs starting with \"page_load.\"",
+        "count": 1
+      }
+    ]
+  },
+  "netwerk/base/nsSocketTransport2.h": {
+    "sha256": "57ce1db42ea3ca49e82d25ba6d8bb59dc63fd4740f482e4e449794dfafe49d18",
+    "edits": [
+      {
+        "before": "  NetAddr mNetAddr;",
+        "after": "  NetAddr mNetAddr;\n  bool mNullfoxAcceptedLoopback = false;",
+        "count": 1
+      }
+    ]
+  },
+  "netwerk/base/nsSocketTransport2.cpp": {
+    "sha256": "556b2e088cf4c6c292a64469bd50f36131821dc53e08a1e75c0398fc6b7cb11d",
+    "edits": [
+      {
+        "before": "#include \"mozilla/StaticPrefs_network.h\"",
+        "after": "#include \"mozilla/StaticPrefs_network.h\"\n#include \"mozilla/StaticPrefs_nullfox.h\"",
+        "count": 1
+      },
+      {
+        "before": "namespace net {\n",
+        "after": "namespace net {\n\nstatic bool NullfoxSocketAllowed(const NetAddr& addr) {\n  if (!StaticPrefs::nullfox_vpn_armed()) return true;\n  uint32_t port = StaticPrefs::nullfox_vpn_broker_port();\n  return port != 0 && addr.IsLoopbackAddr() &&\n         ntohs(addr.inet.port) == port;\n}\n",
+        "count": 1
+      },
+      {
+        "before": "  bool isLocal;\n  IsLocal(&isLocal);",
+        "after": "  bool isLocal;\n  IsLocal(&isLocal);\n  if (!mNullfoxAcceptedLoopback && !NullfoxSocketAllowed(mNetAddr)) {\n    return NS_ERROR_CONNECTION_REFUSED;\n  }",
+        "count": 1
+      },
+      {
+        "before": "  *countWritten = 0;",
+        "after": "  *countWritten = 0;\n  if (!mTransport->mNullfoxAcceptedLoopback && !NullfoxSocketAllowed(mTransport->mNetAddr)) {\n    return NS_ERROR_CONNECTION_REFUSED;\n  }",
+        "count": 1
+      },
+      {
+        "before": "void nsSocketTransport::OnSocketReady(PRFileDesc* fd, int16_t outFlags) {",
+        "after": "void nsSocketTransport::OnSocketReady(PRFileDesc* fd, int16_t outFlags) {\n  if (!mNullfoxAcceptedLoopback && !NullfoxSocketAllowed(mNetAddr)) {\n    mCondition = NS_ERROR_CONNECTION_REFUSED;\n    return;\n  }",
+        "count": 1
+      },
+      {
+        "before": "  mNetAddr = *addr;",
+        "after": "  mNetAddr = *addr;\n  mNullfoxAcceptedLoopback = addr->IsLoopbackAddr();",
+        "count": 1
+      }
+    ]
+  },
+  "netwerk/base/nsUDPSocket.cpp": {
+    "sha256": "b6004782e173e670a18795a6010740c5af3b3fbcdea6212258c258145d35b584",
+    "edits": [
+      {
+        "before": "#include \"mozilla/StaticPrefs_network.h\"",
+        "after": "#include \"mozilla/StaticPrefs_network.h\"\n#include \"mozilla/StaticPrefs_nullfox.h\"",
+        "count": 1
+      },
+      {
+        "before": "  NS_ENSURE_TRUE(mFD == nullptr, NS_ERROR_ALREADY_INITIALIZED);",
+        "after": "  NS_ENSURE_TRUE(mFD == nullptr, NS_ERROR_ALREADY_INITIALIZED);\n  if (StaticPrefs::nullfox_vpn_armed()) return NS_ERROR_CONNECTION_REFUSED;",
+        "count": 1
+      },
+      {
+        "before": "NS_IMETHODIMP nsUDPOutputStream::Write(const char* aBuf, uint32_t aCount,\n                                       uint32_t* _retval) {",
+        "after": "NS_IMETHODIMP nsUDPOutputStream::Write(const char* aBuf, uint32_t aCount,\n                                       uint32_t* _retval) {\n  if (StaticPrefs::nullfox_vpn_armed()) return NS_ERROR_CONNECTION_REFUSED;",
+        "count": 1
+      },
+      {
+        "before": "                             uint32_t aLength, uint32_t* _retval) {",
+        "after": "                             uint32_t aLength, uint32_t* _retval) {\n  if (StaticPrefs::nullfox_vpn_armed()) return NS_ERROR_CONNECTION_REFUSED;",
+        "count": 1
+      },
+      {
+        "before": "                                         nsIInputStream* aStream) {",
+        "after": "                                         nsIInputStream* aStream) {\n  if (StaticPrefs::nullfox_vpn_armed()) return NS_ERROR_CONNECTION_REFUSED;",
+        "count": 1
+      }
+    ]
+  },
+  "netwerk/dns/nsHostResolver.cpp": {
+    "sha256": "ebe297a02be58657bc7cca291f389f7b1d1a0985b3fd64e664fa0031b9b0d572",
+    "edits": [
+      {
+        "before": "#include \"mozilla/StaticPrefs_network.h\"",
+        "after": "#include \"mozilla/StaticPrefs_network.h\"\n#include \"mozilla/StaticPrefs_nullfox.h\"",
+        "count": 1
+      },
+      {
+        "before": "  nsAutoCString host(aHost);",
+        "after": "  if (StaticPrefs::nullfox_vpn_armed() &&\n      !aHost.EqualsLiteral(\"127.0.0.1\") && !aHost.EqualsLiteral(\"::1\") &&\n      !aHost.EqualsLiteral(\"localhost\")) {\n    return NS_ERROR_UNKNOWN_HOST;\n  }\n  nsAutoCString host(aHost);",
+        "count": 1
+      },
+      {
+        "before": "          ResolveHTTPSRecord(rec->host, rec->flags, result, ttl, originHost);",
+        "after": "          StaticPrefs::nullfox_vpn_armed() ? NS_ERROR_UNKNOWN_HOST :\n          ResolveHTTPSRecord(rec->host, rec->flags, result, ttl, originHost);",
+        "count": 1
+      },
+      {
+        "before": "        GetAddrInfo(rec->host, rec->af, rec->flags, getter_AddRefs(ai), getTtl);",
+        "after": "        StaticPrefs::nullfox_vpn_armed() ? NS_ERROR_UNKNOWN_HOST :\n        GetAddrInfo(rec->host, rec->af, rec->flags, getter_AddRefs(ai), getTtl);",
+        "count": 1
+      }
+    ]
+  },
+  "netwerk/protocol/http/Http3Session.cpp": {
+    "sha256": "e089622650e2af027a89ea8e221cbbc33f4e7b03f35af1458e0d8d0e3489ea91",
+    "edits": [
+      {
+        "before": "#include \"Http3Session.h\"",
+        "after": "#include \"Http3Session.h\"\n#include \"mozilla/StaticPrefs_nullfox.h\"",
+        "count": 1
+      },
+      {
+        "before": "nsresult Http3Session::SendData(nsIUDPSocket* socket) {",
+        "after": "nsresult Http3Session::SendData(nsIUDPSocket* socket) {\n  if (StaticPrefs::nullfox_vpn_armed()) return NS_ERROR_CONNECTION_REFUSED;",
+        "count": 1
+      }
+    ]
+  },
+  "dom/media/webrtc/transport/nr_socket_prsock.cpp": {
+    "sha256": "ee79d9159c4a9a9d4fb97394d20667c3596d61ad1587ba8238cb01fca7d4e0e6",
+    "edits": [
+      {
+        "before": "#include \"nr_socket_prsock.h\"",
+        "after": "#include \"nr_socket_prsock.h\"\n#include \"mozilla/StaticPrefs_nullfox.h\"",
+        "count": 1
+      },
+      {
+        "before": "int NrSocket::sendto(const void* msg, size_t len, int flags,\n                     const nr_transport_addr* to) {",
+        "after": "int NrSocket::sendto(const void* msg, size_t len, int flags,\n                     const nr_transport_addr* to) {\n  if (mozilla::StaticPrefs::nullfox_vpn_armed()) return R_FAILED;",
+        "count": 1
+      },
+      {
+        "before": "int NrSocket::connect(const nr_transport_addr* addr) {",
+        "after": "int NrSocket::connect(const nr_transport_addr* addr) {\n  if (mozilla::StaticPrefs::nullfox_vpn_armed()) return R_FAILED;",
+        "count": 1
+      },
+      {
+        "before": "int NrSocket::write(const void* msg, size_t len, size_t* written) {",
+        "after": "int NrSocket::write(const void* msg, size_t len, size_t* written) {\n  if (mozilla::StaticPrefs::nullfox_vpn_armed()) return R_FAILED;",
+        "count": 1
+      }
+    ]
+  },
+  "uriloader/exthandler/nsExternalHelperAppService.h": {
+    "sha256": "2652ab42ca319f3754c74fc03bb3b1c51524ae784fe142d4fc897725c1eb706e",
+    "edits": [
+      {
+        "before": "  nsCOMPtr<nsIBackgroundFileSaver> mSaver;",
+        "after": "  nsCOMPtr<nsIBackgroundFileSaver> mSaver;\n  nsCOMPtr<nsIStreamListener> mNullfoxSink;",
+        "count": 1
+      }
+    ]
+  },
+  "uriloader/exthandler/nsExternalHelperAppService.cpp": {
+    "sha256": "207b196a016c1510e50dff079b69241211a3609a6bf853620875e405d0100003",
+    "edits": [
+      {
+        "before": "  rv = SetUpTempFile(aChannel);",
+        "after": "  if (Preferences::GetBool(\"nullfox.downloads.null\", false)) {\n    mNullfoxSink = do_CreateInstance(\"@nullfox/download-sink;1\", &rv);\n    NS_ENSURE_SUCCESS(rv, rv);\n    return mNullfoxSink->OnStartRequest(request);\n  }\n  rv = SetUpTempFile(aChannel);",
+        "count": 1
+      },
+      {
+        "before": "                                      uint64_t sourceOffset, uint32_t count) {",
+        "after": "                                      uint64_t sourceOffset, uint32_t count) {\n  if (mNullfoxSink) return mNullfoxSink->OnDataAvailable(request, inStr, sourceOffset, count);",
+        "count": 1
+      },
+      {
+        "before": "                                                  nsresult aStatus) {",
+        "after": "                                                  nsresult aStatus) {\n  if (mNullfoxSink) {\n    nsCOMPtr<nsIStreamListener> sink = mNullfoxSink.forget();\n    return sink->OnStopRequest(request, aStatus);\n  }",
+        "count": 1
+      }
+    ]
+  },
+  "toolkit/components/downloads/DownloadCore.sys.mjs": {
+    "sha256": "24a06b26ade79ac1c6bd6d66f632f800e42548e8173edf599ada0caae4812a3e",
+    "edits": [
+      {
+        "before": "  DownloadHistory: ",
+        "after": "  NullfoxDownloads: \"resource:///modules/NullfoxDownloads.sys.mjs\",\n  NullfoxSaver: \"resource:///modules/NullfoxDownloads.sys.mjs\",\n  DownloadHistory: ",
+        "count": 1
+      },
+      {
+        "before": "            await this.saver.execute(\n              DS_setProgressBytes.bind(this),",
+        "after": "            await lazy.NullfoxDownloads.prepare(this);\n            await lazy.NullfoxDownloads.execute(this,\n              DS_setProgressBytes.bind(this),",
+        "count": 1
+      },
+      {
+        "before": "          await this.target.refresh();",
+        "after": "          if (!this.nullfoxDiscarded) await this.target.refresh();",
+        "count": 1
+      },
+      {
+        "before": "  async _succeed() {",
+        "after": "  async _succeed() {\n    if (this.nullfoxDiscarded) { this._deferSucceeded.resolve(); return; }",
+        "count": 1
+      },
+      {
+        "before": "  launch(options = {}) {",
+        "after": "  launch(options = {}) {\n    if (this.nullfoxDiscarded) return Promise.reject(new Error(\"Discarded downloads cannot be opened\"));",
+        "count": 1
+      },
+      {
+        "before": "const kPlainSerializableDownloadProperties = [",
+        "after": "const kPlainSerializableDownloadProperties = [\n  \"nullfoxHashes\", \"nullfoxDiscarded\", \"nullfoxHashError\",",
+        "count": 1
+      },
+      {
+        "before": "    case \"copy\":",
+        "after": "    case \"nullfox\":\n      saver = new lazy.NullfoxSaver(serializable);\n      break;\n    case \"copy\":",
+        "count": 1
+      }
+    ]
+  },
+  "browser/components/downloads/DownloadsViewUI.sys.mjs": {
+    "sha256": "a34c912f0a741b8261c759a95f0a344f9ad1d5efd55a77707300c018ad7056fd",
+    "edits": [
+      {
+        "before": "  _updateStateInner() {",
+        "after": "  _updateStateInner() {\n    let nullfoxBox = this.element.querySelector(\".nullfoxHashes\");\n    const hashes = this.download.nullfoxHashes || this.download.saver?.hashes;\n    if ((hashes && Object.keys(hashes).length) || this.download.nullfoxHashError) {\n      if (!nullfoxBox) {\n        nullfoxBox = this.element.ownerDocument.createElementNS(HTML_NS, \"details\");\n        nullfoxBox.className = \"nullfoxHashes\";\n        nullfoxBox.addEventListener(\"click\", event => event.stopPropagation());\n        const summary = this.element.ownerDocument.createElementNS(HTML_NS, \"summary\");\n        summary.textContent = \"ハッシュ値\"; nullfoxBox.append(summary);\n        const values = this.element.ownerDocument.createElementNS(HTML_NS, \"pre\");\n        values.style.cssText = \"white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:11px;margin:8px\";\n        nullfoxBox.append(values); this.element.querySelector(\".downloadContainer\").append(nullfoxBox);\n      }\n      nullfoxBox.lastChild.textContent = this.download.nullfoxHashError || Object.entries(hashes).map(([name,value]) => `${name}: ${value}`).join(\"\\n\");\n    }\n    if (this.download.nullfoxDiscarded && this.download.succeeded) {\n      this.element.setAttribute(\"exists\", \"false\"); this.showStatus(\"受信完了 · 保存せず破棄しました\"); this.hideButton(); return;\n    }",
+        "count": 1
+      }
+    ]
+  },
+  "browser/branding/unofficial/configure.sh": {
+    "sha256": "4acf0a166ac30fa6037d3e6f46a9670cbde6e220826e8aa5a4be7a509ea84921",
+    "edits": [
+      {
+        "before": "# This Source Code Form is subject to the terms of the Mozilla Public\n# License, v. 2.0. If a copy of the MPL was not distributed with this\n# file, You can obtain one at http://mozilla.org/MPL/2.0/.\n\nMOZ_APP_DISPLAYNAME=Nightly\nMOZ_MACBUNDLE_ID=nightlyunofficial\n",
+        "after": "# This Source Code Form is subject to the terms of the Mozilla Public\n# License, v. 2.0. If a copy of the MPL was not distributed with this\n# file, You can obtain one at http://mozilla.org/MPL/2.0/.\n\nMOZ_APP_DISPLAYNAME=Nullfox\nMOZ_MACBUNDLE_ID=io.github.miniai_saka.nullfox\n",
+        "count": 1
+      }
+    ]
+  },
+  "browser/branding/unofficial/locales/en-US/brand.ftl": {
+    "sha256": "c04cdff120ecddbf1e9bf6c6e233edb85f8cfa9aa7e74593d4df2970fbf2ecdd",
+    "edits": [
+      {
+        "before": "# This Source Code Form is subject to the terms of the Mozilla Public\n# License, v. 2.0. If a copy of the MPL was not distributed with this\n# file, You can obtain one at http://mozilla.org/MPL/2.0/.\n\n## Firefox and Mozilla Brand\n##\n## Firefox and Mozilla must be treated as a brand.\n##\n## They cannot be:\n## - Transliterated.\n## - Translated.\n##\n## Declension should be avoided where possible, leaving the original\n## brand unaltered in prominent UI positions.\n##\n## For further details, consult:\n## https://mozilla-l10n.github.io/styleguides/mozilla_general/#brands-copyright-and-trademark\n\n-brand-shorter-name = Nightly\n-brand-short-name = Nightly\n-brand-shortcut-name = Nightly\n-brand-full-name = Nightly\n# This brand name can be used in messages where the product name needs to\n# remain unchanged across different versions (Nightly, Beta, etc.).\n-brand-product-name = Firefox\n-vendor-short-name = Mozilla\ntrademarkInfo = { \" \" }\n",
+        "after": "# This Source Code Form is subject to the terms of the Mozilla Public\n# License, v. 2.0. If a copy of the MPL was not distributed with this\n# file, You can obtain one at http://mozilla.org/MPL/2.0/.\n\n## Firefox and Mozilla Brand\n##\n## Firefox and Mozilla must be treated as a brand.\n##\n## They cannot be:\n## - Transliterated.\n## - Translated.\n##\n## Declension should be avoided where possible, leaving the original\n## brand unaltered in prominent UI positions.\n##\n## For further details, consult:\n## https://mozilla-l10n.github.io/styleguides/mozilla_general/#brands-copyright-and-trademark\n\n-brand-shorter-name = Nullfox\n-brand-short-name = Nullfox\n-brand-shortcut-name = Nullfox\n-brand-full-name = Nullfox\n# This brand name can be used in messages where the product name needs to\n# remain unchanged across different versions (Nullfox, Beta, etc.).\n-brand-product-name = Nullfox\n-vendor-short-name = Mozilla\ntrademarkInfo = { \" \" }\n",
+        "count": 1
+      }
+    ]
+  }
+}

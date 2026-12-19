@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+EXTRA_JS_MODULES += [
+    "NullfoxService.sys.mjs",
+    "NullfoxDownloads.sys.mjs",
+    "NullfoxPolicy.sys.mjs",
+    "NullfoxExternalSink.sys.mjs",
+]
+XPCOM_MANIFESTS += ["components.conf"]
+JAR_MANIFESTS += ["jar.mn"]

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Nullfox;
+
+internal static class Program
+{
+    internal static readonly Lock OutputGate = new();
+    internal static void Publish(BrokerEvent value) { lock (OutputGate) Console.WriteLine(JsonSerializer.Serialize(value, WireJson.Default.BrokerEvent)); }
+
+    public static async Task<int> Main(string[] args) {
+        try {
+            if (args.Length > 0 && args[0] == "hash") return Hashing.Run(args.Skip(1).ToArray());
+            if (args.SequenceEqual(["self-test"])) { Hashing.SelfTest(); PlatformCrypto.SelfTest(); return 0; }
+            if (args.Length != 0) return 2;
+            using var stop = new CancellationTokenSource();
+            string? line = await Console.In.ReadLineAsync();
+            if (line == null || line.Length > 32768) return 2;
+            var request = JsonSerializer.Deserialize(line, WireJson.Default.ConnectRequest) ?? throw new ArgumentException("Invalid request");
+            request.Validate();
+            // EOF from the parent, including a browser crash, tears down the tunnel.
+            Task parent = Task.Run(async () => { while (await Console.In.ReadLineAsync() is string command) { if (command == "stop") break; } await stop.CancelAsync(); });
+            try { await TunnelSession.RunAsync(request, stop.Token); }
+            finally { await stop.CancelAsync(); }
+            return 0;
+        } catch (OperationCanceledException) { return 0; }
+        catch { Publish(new("error", Message: "VPN helper failed. Check the profile and network connectivity.")); return 1; }
+    }
+}
+
+internal sealed record ConnectRequest {
+    public string Protocol { get; init; } = "ikev2";
+    public string Server { get; init; } = "";
+    public string EndpointAddress { get; init; } = "";
+    public string Psk { get; init; } = "";
+    public string UserName { get; init; } = "";
+    public string Password { get; init; } = "";
+    public string LocalIdentity { get; init; } = "";
+    public string ServerIdentity { get; init; } = "";
+    public string Dns { get; init; } = "";
+    public int Mtu { get; init; } = 1360;
+    public int DpdSeconds { get; init; } = 30;
+    public int ChildRekeySeconds { get; init; } = 3300;
+    public int IkeRekeySeconds { get; init; } = 25200;
+    public int DhGroup { get; init; } = 14;
+    public string IkeCipher { get; init; } = "Aes128";
+    public string IkeIntegrity { get; init; } = "Sha1";
+    public bool DefaultRoute { get; init; } = true;
+    public string IncludedNetworks { get; init; } = "";
+    public void Validate() {
+        if (Protocol is not ("ikev2" or "l2tp") || Uri.CheckHostName(Server) is not (UriHostNameType.Dns or UriHostNameType.IPv4) || Psk.Length is 0 or > 4096 || Password.Length > 1024 ||
+            Mtu is < 576 or > 1400 || DpdSeconds is < 5 or > 600 || ChildRekeySeconds is < 60 or > 86400 || IkeRekeySeconds is < 300 or > 604800 || DhGroup is not (2 or 14 or 19 or 20)) throw new ArgumentException("Invalid profile");
+        if (Protocol == "ikev2" && (LocalIdentity.Length == 0 || DhGroup == 2)) throw new ArgumentException("IKEv2 requires a local identity and DH14/19/20");
+        if (Protocol == "l2tp" && (UserName.Length == 0 || Password.Length == 0 || DhGroup is not (2 or 14))) throw new ArgumentException("L2TP requires PPP credentials and DH2/14");
+        if (!DefaultRoute && Nullfox.Ikev2.IpPrefix.ParseList(IncludedNetworks).Count == 0) throw new ArgumentException("Include at least one tunnel network");
+        if (EndpointAddress.Length != 0 && !Nullfox.Ikev2.IpNumbers.TryIPv4(EndpointAddress, out _)) throw new ArgumentException("Invalid endpoint IPv4");
+        foreach (string dns in Dns.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)) if (!Nullfox.Ikev2.IpNumbers.TryIPv4(dns, out _)) throw new ArgumentException("Invalid DNS IPv4");
+    }
+}
+
+internal sealed record BrokerEvent(string State, int Port = 0, string Token = "", string Address = "", string[]? Dns = null, string Message = "");
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(ConnectRequest))]
+[JsonSerializable(typeof(BrokerEvent))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+internal sealed partial class WireJson : JsonSerializerContext;
