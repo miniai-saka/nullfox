@@ -18,6 +18,8 @@ jobs:
         run: |
           node --check "$RUNNER_TEMP/patch-check/toolkit/components/downloads/DownloadCore.sys.mjs"
           node --check "$RUNNER_TEMP/patch-check/browser/components/downloads/DownloadsViewUI.sys.mjs"
+      - name: Check generated-header registrations
+        run: python3 ci/check_overlay.py "$RUNNER_TEMP/patch-check"
   native:
     needs: validate
     strategy:
@@ -37,6 +39,8 @@ jobs:
       DOTNET_NOLOGO: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Test CI process supervision and SDK discovery
+        run: python -m unittest discover -s tests -p "test_ci_*.py" -v
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: 10.0.x
@@ -97,14 +101,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential libgtk-3-dev libdbus-glib-1-dev libxt-dev libasound2-dev nasm yasm libpulse-dev libx11-xcb-dev libdrm-dev libgbm-dev libxrandr-dev xvfb 7zip
       - name: Install MozillaBuild
         if: runner.os == 'Windows'
+        timeout-minutes: 15
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Join-Path $env:RUNNER_TEMP 'MozillaBuildSetup.exe'
-          Invoke-WebRequest 'https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe' -OutFile $installer
-          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
-          if ($process.ExitCode -ne 0) { throw 'MozillaBuild installation failed' }
-          Remove-Item -LiteralPath $installer
+        run: ./ci/install_mozillabuild.ps1
+      - name: Locate installed MSVC and Windows SDK
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: python -u ci/windows_tools.py
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: native-${{ matrix.rid }}
@@ -112,14 +115,23 @@ jobs:
       - name: Restore executable permissions
         if: runner.os == 'Linux'
         run: chmod +x build/native/nullfox-*
-      - name: Prepare pinned Firefox source
-        run: python ci/build_firefox.py prepare
+      - name: Fetch pinned Firefox source
+        timeout-minutes: 22
+        run: python -u ci/build_firefox.py checkout
+      - name: Apply and check Firefox changes
+        timeout-minutes: 5
+        run: python -u ci/build_firefox.py patch
       - name: Configure Firefox with the official toolchain
-        run: python ci/build_firefox.py configure
+        timeout-minutes: 47
+        run: python -u ci/build_firefox.py configure
+      - name: Generate and verify preference headers
+        timeout-minutes: 32
+        run: python -u ci/build_firefox.py export
       - name: Build Firefox
-        run: python ci/build_firefox.py build
+        run: python -u ci/build_firefox.py build
       - name: Stage browser package
-        run: python ci/build_firefox.py package
+        timeout-minutes: 32
+        run: python -u ci/build_firefox.py package
       - name: Run browser integration checks
         run: python ci/verify_browser.py
       - name: Package portable executable with 7-Zip ultra
@@ -131,3 +143,12 @@ jobs:
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
+      - name: Preserve failed build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: diagnostics-${{ matrix.rid }}
+          path: build/ci-logs/
+          retention-days: 3
+          compression-level: 9
+          if-no-files-found: warn

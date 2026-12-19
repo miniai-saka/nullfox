@@ -27,6 +27,7 @@ def apply(source, fetch=False):
                 raise RuntimeError(f'Patch anchor mismatch: {path}')
             content = content.replace(edit['before'], edit['after'], edit['count'])
         target.write_text(content, encoding='utf-8', newline='\n')
+        print(f'Verified and patched: {path}', flush=True)
     shutil.copytree(ROOT / 'firefox', source / 'browser/components/nullfox', dirs_exist_ok=True)
     print(f"Applied checked overlays to Firefox {upstream['version']}")
 

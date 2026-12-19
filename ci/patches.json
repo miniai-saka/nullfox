@@ -29,6 +29,16 @@
       }
     ]
   },
+  "modules/libpref/moz.build": {
+    "sha256": "5c46f234c9e646d59069c2bbe5d23c7e733bb03010fb464c31d6ee1cc4b51c4c",
+    "edits": [
+      {
+        "before": "    \"nglayout\",",
+        "after": "    \"nglayout\",\n    \"nullfox\",",
+        "count": 1
+      }
+    ]
+  },
   "modules/libpref/init/StaticPrefList.yaml": {
     "sha256": "7526de88bab560b3cda858117ae7cb62130d6c05525560ab09e69d431dc5eef8",
     "edits": [
