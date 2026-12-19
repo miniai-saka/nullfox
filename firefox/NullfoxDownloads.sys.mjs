@@ -142,7 +142,10 @@ export class NullfoxSaver {
         if (channel instanceof Ci.nsIHttpChannel) {
           this.replayable = channel.requestMethod === "GET";
           const status = channel.responseStatus;
-          if (initialOffset && this.resume && status === 206 && !validRange(header(channel, "Content-Range"), initialOffset)) {
+          const range = header(channel, "Content-Range");
+          const etag = header(channel, "ETag"), modified = header(channel, "Last-Modified");
+          const validator = etag && !etag.startsWith("W/") ? etag : modified;
+          if (status === 206 && (!validRange(range, initialOffset) || (initialOffset && this.validator !== validator))) {
             this.resume = false; channel.cancel(Cr.NS_ERROR_ENTITY_CHANGED); return;
           }
           if (initialOffset && this.resume && status !== 206) {
@@ -158,10 +161,10 @@ export class NullfoxSaver {
           if (this.download.source.allowHttpStatus && !this.download.source.allowHttpStatus(this.download, status)) {
             this.nonRetryable = true; channel.cancel(Cr.NS_ERROR_FAILURE); return;
           }
-          const etag = header(channel, "ETag"), modified = header(channel, "Last-Modified");
-          this.validator = etag && !etag.startsWith("W/") ? etag : modified;
+          this.validator = validator;
           this.resume = !!this.validator && this.replayable && !header(channel, "Content-Encoding");
-          if (!header(channel, "Content-Encoding") && channel.contentLength >= 0) this.expected = this.count + channel.contentLength;
+          if (status === 206) this.expected = Number(range.split("/")[1]);
+          else if (!header(channel, "Content-Encoding") && channel.contentLength >= 0) this.expected = this.count + channel.contentLength;
         } else { this.resume = false; this.replayable = false; }
         this.properties({ contentType: channel.contentType });
       },

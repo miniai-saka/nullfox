@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"golang.org/x/net/icmp"
+	"golang.org/x/net/ipv4"
 	"io"
 	"net"
 	"net/netip"
@@ -19,11 +21,12 @@ import (
 )
 
 type configuration struct {
-	Address string   `json:"address"`
-	DNS     []string `json:"dns"`
-	MTU     int      `json:"mtu"`
-	Token   string   `json:"token"`
-	Routes  []string `json:"routes"`
+	Address     string   `json:"address"`
+	DNS         []string `json:"dns"`
+	MTU         int      `json:"mtu"`
+	Token       string   `json:"token"`
+	Routes      []string `json:"routes"`
+	Diagnostics bool     `json:"diagnostics"`
 }
 
 type dialer interface {
@@ -136,7 +139,47 @@ func run() error {
 	if err := json.NewEncoder(os.Stderr).Encode(map[string]any{"state": "connected", "port": listener.Addr().(*net.TCPAddr).Port, "token": config.Token}); err != nil {
 		return err
 	}
+	if config.Diagnostics {
+		go probeICMP(stack)
+	}
 	return <-errorsOut
+}
+
+func probeICMP(stack dialer) {
+	passed := false
+	defer func() {
+		state := "icmp-fail"
+		if passed {
+			state = "icmp-pass"
+		}
+		_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"state": state})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := stack.DialContext(ctx, "ping4", "1.1.1.1")
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	packet, err := (&icmp.Message{Type: ipv4.ICMPTypeEcho, Code: 0, Body: &icmp.Echo{ID: 1, Seq: 1, Data: []byte("nullfox-icmp")}}).Marshal(nil)
+	if err != nil {
+		return
+	}
+	if _, err = conn.Write(packet); err != nil {
+		return
+	}
+	buffer := make([]byte, 2048)
+	count, err := conn.Read(buffer)
+	if err != nil {
+		return
+	}
+	message, err := icmp.ParseMessage(1, buffer[:count])
+	if err != nil || message.Type != ipv4.ICMPTypeEchoReply {
+		return
+	}
+	echo, ok := message.Body.(*icmp.Echo)
+	passed = ok && string(echo.Data) == "nullfox-icmp"
 }
 
 func writeAll(writer io.Writer, data []byte) error {

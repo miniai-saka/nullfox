@@ -48,6 +48,7 @@ internal sealed record ConnectRequest {
     public string IkeIntegrity { get; init; } = "Sha1";
     public bool DefaultRoute { get; init; } = true;
     public string IncludedNetworks { get; init; } = "";
+    public bool Diagnostics { get; init; }
     public void Validate() {
         if (Protocol is not ("ikev2" or "l2tp") || Uri.CheckHostName(Server) is not (UriHostNameType.Dns or UriHostNameType.IPv4) || Psk.Length is 0 or > 4096 || Password.Length > 1024 ||
             Mtu is < 576 or > 1400 || DpdSeconds is < 5 or > 600 || ChildRekeySeconds is < 60 or > 86400 || IkeRekeySeconds is < 300 or > 604800 || DhGroup is not (2 or 14 or 19 or 20)) throw new ArgumentException("Invalid profile");

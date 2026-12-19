@@ -108,7 +108,8 @@ internal sealed class StackBridge : IPacketSink, IDisposable
         info.Environment["NULLFOX_NET_CONFIG"] = System.Text.Json.JsonSerializer.Serialize(new NetConfiguration {
             Address = address.ToString(), Dns = dns, Mtu = request.Mtu,
             Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
-            Routes = request.DefaultRoute ? ["0.0.0.0/0"] : request.IncludedNetworks.Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            Routes = request.DefaultRoute ? ["0.0.0.0/0"] : request.IncludedNetworks.Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries),
+            Diagnostics = request.Diagnostics
         }, NetJson.Default.NetConfiguration);
         var process = Process.Start(info) ?? throw new IOException("Cannot start network stack");
         var bridge = new StackBridge(process, cancel);
@@ -117,7 +118,14 @@ internal sealed class StackBridge : IPacketSink, IDisposable
             var ready = System.Text.Json.JsonSerializer.Deserialize(line ?? "", WireJson.Default.BrokerEvent) ?? throw new IOException("No stack readiness");
             if (ready.State != "connected" || ready.Port is < 1024 or > 65535 || ready.Token.Length != 64) throw new IOException("Invalid stack readiness");
             Program.Publish(ready with { Address = address.ToString(), Dns = dns });
-            _ = process.StandardError.ReadToEndAsync(cancel);
+            _ = Task.Run(async () => {
+                while (await process.StandardError.ReadLineAsync(cancel) is string diagnostic) {
+                    try {
+                        var value = System.Text.Json.JsonSerializer.Deserialize(diagnostic, WireJson.Default.BrokerEvent);
+                        if (value?.State is "icmp-pass" or "icmp-fail") Program.Publish(new(value.State));
+                    } catch { }
+                }
+            }, cancel);
             return bridge;
         } catch { bridge.Dispose(); throw; }
     }
@@ -151,7 +159,8 @@ internal sealed record NetConfiguration {
     public int Mtu { get; init; }
     public string Token { get; init; } = "";
     public string[] Routes { get; init; } = [];
+    public bool Diagnostics { get; init; }
 }
-[System.Text.Json.Serialization.JsonSourceGenerationOptions(PropertyNamingPolicy = System.Text.Json.JsonKnownNamingPolicy.CamelCase)]
+[System.Text.Json.Serialization.JsonSourceGenerationOptions(PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase)]
 [System.Text.Json.Serialization.JsonSerializable(typeof(NetConfiguration))]
 internal sealed partial class NetJson : System.Text.Json.Serialization.JsonSerializerContext;
