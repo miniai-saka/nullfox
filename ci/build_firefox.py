@@ -16,8 +16,11 @@ if phase not in {'all', 'prepare', 'configure', 'build', 'package'}:
 source = Path(os.environ['RUNNER_TEMP']) / 'nullfox-source'
 upstream = json.loads((ROOT / 'upstream.json').read_text())
 env = os.environ.copy()
+# Taskcluster mode requires TASK_ID while generating toolchain definitions.
+# GitHub Actions uses the regular bootstrap path instead.
+env.pop('MOZ_AUTOMATION', None)
 env.update(MOZBUILD_STATE_PATH=str(Path(os.environ['RUNNER_TEMP']) / 'mozbuild'),
-           MOZ_AUTOMATION='1', MOZ_CRASHREPORTER_DISABLE='1', MACH_HIDE_DEV_DRIVE_SUGGESTION='1')
+           MOZ_CRASHREPORTER_DISABLE='1', MACH_HIDE_DEV_DRIVE_SUGGESTION='1')
 if phase in {'all', 'prepare'}:
     subprocess.run(['git', '-c', 'core.autocrlf=false', 'clone', '--depth=1', '--single-branch', '--no-tags',
                     '--branch=FIREFOX_162_0_1_RELEASE', upstream['repository'] + '.git', str(source)], check=True)
