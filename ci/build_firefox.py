@@ -6,6 +6,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = Path(os.environ['RUNNER_TEMP']) / 'nullfox-source'
@@ -27,7 +29,28 @@ commands = [ ['bootstrap', '--application-choice=browser', '--no-system-changes'
 for command in commands:
     subprocess.run([sys.executable, 'mach', '--no-interactive', *command], cwd=source, env=env, check=True)
 out = ROOT / 'build/application'
-shutil.copytree(source / 'obj-nullfox/dist/bin', out, symlinks=True, dirs_exist_ok=True)
+dist = source / 'obj-nullfox/dist'
+staged = [p for p in dist.iterdir() if p.is_dir() and p.name != 'bin' and (p / 'application.ini').is_file()]
+if len(staged) == 1:
+    application = staged[0]
+else:
+    archives = [*dist.glob('*.tar.xz'), *dist.glob('*.tar.bz2'), *dist.glob('*.zip')]
+    if len(archives) != 1:
+        sys.exit('Cannot identify the packaged browser runtime')
+    extracted = ROOT / 'build/unpacked'
+    extracted.mkdir(parents=True, exist_ok=True)
+    if archives[0].suffix == '.zip':
+        with zipfile.ZipFile(archives[0]) as archive:
+            archive.extractall(extracted)
+    else:
+        with tarfile.open(archives[0]) as archive:
+            archive.extractall(extracted, filter='data')
+    candidates = list(extracted.glob('*/application.ini'))
+    if len(candidates) != 1:
+        sys.exit('Invalid packaged browser layout')
+    application = candidates[0].parent
+# Ship the packager's runtime and dereference links into the build tree.
+shutil.copytree(application, out, symlinks=False, dirs_exist_ok=True)
 for file in (ROOT / 'build/native').iterdir():
     if file.is_dir(): shutil.copytree(file, out / file.name, dirs_exist_ok=True)
     else: shutil.copy2(file, out / file.name)

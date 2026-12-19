@@ -19,6 +19,9 @@ for file in (ROOT / 'native').rglob('*.csproj'):
 ET.parse(ROOT / 'firefox/settings.xhtml')
 subprocess.run(['node', '--test', str(ROOT / 'tests/policy.test.mjs')], check=True)
 json.loads((ROOT / 'ci/patches.json').read_text(encoding='utf-8'))
+for workflow in (ROOT / '.github/workflows').glob('*.yml'):
+    if re.search(r'\$\{\{\s*secrets\.', workflow.read_text()):
+        sys.exit('The build must not receive credentials from GitHub Secrets')
 for file in ROOT.rglob('*'):
     if not file.is_file() or any(part in {'.git', 'build', 'dist', 'bin', 'obj', '__pycache__'} for part in file.relative_to(ROOT).parts): continue
     content = file.read_text(encoding='utf-8', errors='ignore')
