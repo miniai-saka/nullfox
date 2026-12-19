@@ -1,11 +1,5 @@
 name: Build Nullfox
-on:
-  workflow_dispatch:
-    inputs:
-      live_vpn:
-        description: Run private VPN interoperability checks
-        type: boolean
-        default: true
+on: workflow_dispatch
 permissions:
   contents: read
 concurrency:
@@ -76,29 +70,6 @@ jobs:
           path: build/native/
           retention-days: 3
           compression-level: 0
-  vpn:
-    needs: native
-    if: inputs.live_vpn
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            rid: win-x64
-          - os: ubuntu-24.04
-            rid: linux-x64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          name: native-${{ matrix.rid }}
-          path: build/native
-      - name: Test private VPN endpoints without logging credentials
-        env:
-          NULLFOX_TEST_PROFILES: ${{ secrets.NULLFOX_TEST_PROFILES }}
-        run: python ci/verify_vpn.py
   firefox:
     needs: native
     strategy:

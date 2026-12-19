@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Live tests read credentials only from an encrypted Actions secret."""
+"""Optional local interoperability checks. Refuses to run in GitHub Actions."""
+import argparse
 import base64
 import hashlib
 import http.client
@@ -18,6 +19,7 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+HELPER = None
 
 def exact(stream, count):
     data = b''
@@ -76,7 +78,7 @@ def route_snapshot():
     return subprocess.check_output(command, stderr=subprocess.DEVNULL)
 
 def start(profile):
-    executable = ROOT / 'build/native' / ('nullfox-helper.exe' if os.name == 'nt' else 'nullfox-helper')
+    executable = HELPER
     for path in executable.parent.glob('nullfox-*'): path.chmod(0o755)
     process = subprocess.Popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     events = queue.Queue()
@@ -89,12 +91,18 @@ def start(profile):
     process.stdin.write(json.dumps(profile) + '\n'); process.stdin.flush()
     event = events.get(timeout=180)
     if event.get('state') != 'connected': process.kill(); raise OSError('VPN handshake failed')
-    return process, event
+    return process, event, events
 
 def main():
-    raw = os.environ.pop('NULLFOX_TEST_PROFILES', '')
-    if not raw: print('Private VPN checks unavailable: no encrypted test profiles supplied.'); return 1
-    profiles = json.loads(raw)
+    global HELPER
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        print('Live VPN testing is restricted to the local environment.'); return 1
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profiles', type=Path, required=True, help='Local JSON profile file; never uploaded')
+    parser.add_argument('--helper', type=Path, required=True, help='Path to nullfox-helper executable')
+    args = parser.parse_args()
+    HELPER = args.helper.resolve()
+    profiles = json.loads(args.profiles.read_text(encoding='utf-8-sig'))
     baseline = urllib.request.urlopen('https://api.ipify.org?format=json', timeout=30).read()
     before = route_snapshot()
     failed = False
@@ -105,12 +113,15 @@ def main():
         try:
             # Resolve the endpoint before leak checks, so bootstrap DNS is explicit.
             profile['endpointAddress'] = socket.getaddrinfo(profile['server'], 500, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
-            profile.update(childRekeySeconds=60, ikeRekeySeconds=300)
-            process, ready = start(profile)
+            profile.update(childRekeySeconds=60, ikeRekeySeconds=300, diagnostics=True)
+            process, ready, events = start(profile)
             stage = 'public IP and tunneled DNS'
             value = https(ready, 'api.ipify.org', '/?format=json')
             if json.loads(value)['ip'] == json.loads(baseline)['ip']: raise OSError('Unchanged egress')
             stage = 'WSS echo'; websocket(ready)
+            stage = 'ICMP forwarding'
+            diagnostic = events.get(timeout=15)
+            if diagnostic.get('state') != 'icmp-pass': raise OSError('ICMP echo did not complete')
             stage = 'sustained transfer'
             started = time.monotonic()
             body = https(ready, 'speed.cloudflare.com', '/__down?bytes=1048576')
@@ -120,14 +131,14 @@ def main():
             https(ready, 'api.ipify.org', '/?format=json')
             stage = 'OS route preservation'
             if route_snapshot() != before: raise OSError('OS routes changed')
-            print(f'{label}: handshake, changed public IP, tunneled hostname resolution, WSS echo, rekey continuity, unchanged OS routes passed; transfer {rate} Mbps.')
+            print(f'{label}: handshake, changed public IP, tunneled hostname resolution, WSS echo, ICMP, rekey continuity, unchanged OS routes passed; transfer {rate} Mbps.')
         except Exception:
             failed = True; print(f'{label}: FAILED at {stage}. Endpoint details suppressed.')
         finally:
             if process:
                 try: process.stdin.write('stop\n'); process.stdin.flush(); process.stdin.close(); process.wait(timeout=10)
                 except Exception: process.kill()
-    print('Browser DNS/WebRTC leak checks run separately against the built browser. ICMP and packet-capture verification remain separate checks.')
+    print('Browser DNS/WebRTC leak checks run separately against the built browser. Packet-capture verification is a separate check.')
     return 1 if failed else 0
 
 if __name__ == '__main__':
