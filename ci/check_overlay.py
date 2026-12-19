@@ -50,7 +50,11 @@ def check(source):
     for group in re.findall(r'^- name: (nullfox)\.', prefs, flags=re.MULTILINE):
         if group not in groups:
             raise RuntimeError(f'{group}: missing generated preference header group')
-    print('Applied overlay preference headers are registered')
+    package = (source / 'browser/installer/package-manifest.in').read_text(encoding='utf-8')
+    for entry in ('@RESPATH@/browser/chrome/nullfox@JAREXT@', '@RESPATH@/browser/chrome/nullfox.manifest'):
+        if entry not in package:
+            raise RuntimeError(f'Missing packaged settings resource: {entry}')
+    print('Applied overlay preference headers and packaged settings resources are registered')
 
 
 if __name__ == '__main__':

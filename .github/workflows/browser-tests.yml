@@ -1,0 +1,61 @@
+name: Verify portable build
+on:
+  workflow_call:
+    inputs:
+      build_run_id:
+        description: Build run containing the portable artifacts
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Existing build run ID to test without recompiling
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends 7zip libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 libxt6t64 libx11-xcb1 libdrm2 libgbm1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: nullfox-${{ matrix.rid }}
+          path: dist
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Prepare isolated Selenium and geckodriver
+        timeout-minutes: 10
+        run: python -u ci/browser_tests.py prepare
+      - name: Test portable launcher and browser integration
+        timeout-minutes: 20
+        run: python -u ci/browser_tests.py run
+      - name: Preserve browser test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: browser-diagnostics-${{ matrix.rid }}
+          path: build/ci-logs/
+          retention-days: 3
+          compression-level: 9
+          if-no-files-found: warn

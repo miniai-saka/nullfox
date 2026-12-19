@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+import argparse
+from datetime import datetime, timezone
 import hashlib
 import http.server
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
-import subprocess
 import sys
-import tarfile
 import threading
-import time
-import urllib.request
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BODY = bytes(range(256)) * 2048
 requests_seen = []
+
+
+def phase(message):
+    print(f'{datetime.now(timezone.utc).isoformat(timespec="seconds")} {message}', flush=True)
+
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args): pass
@@ -38,24 +39,16 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             if partial: self.connection.shutdown(socket.SHUT_RDWR)
         except (BrokenPipeError, ConnectionResetError, OSError): pass
 
-def setup_driver():
-    subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', 'selenium==4.55.0'], check=True)
+def driver_configuration(application):
     from selenium import webdriver
     from selenium.webdriver.firefox.service import Service
-    folder = ROOT / 'build/webdriver'; folder.mkdir(parents=True, exist_ok=True)
-    name = 'geckodriver-v0.37.1-win64.zip' if os.name == 'nt' else 'geckodriver-v0.37.1-linux64.tar.gz'
-    archive = folder / name
-    urllib.request.urlretrieve('https://github.com/mozilla/geckodriver/releases/download/v0.37.1/' + name, archive)
-    if os.name == 'nt':
-        with zipfile.ZipFile(archive) as zipped: zipped.extractall(folder)
-    else:
-        with tarfile.open(archive) as tar: tar.extractall(folder, filter='data')
-    executable = folder / ('geckodriver.exe' if os.name == 'nt' else 'geckodriver'); executable.chmod(0o755)
+    folder = ROOT / 'build/webdriver'
+    executable = folder / ('geckodriver.exe' if os.name == 'nt' else 'geckodriver')
     options = webdriver.FirefoxOptions()
-    binary = ROOT / 'build/application' / ('nullfox.exe' if os.name == 'nt' else 'nullfox')
+    binary = application / ('nullfox.exe' if os.name == 'nt' else 'nullfox')
     if not binary.exists(): binary = binary.with_name('firefox.exe' if os.name == 'nt' else 'firefox')
     options.binary_location = str(binary)
-    options.add_argument('-headless'); options.add_argument('-remote-allow-system-access')
+    options.add_argument('-headless')
     options.set_preference('browser.shell.checkDefaultBrowser', False)
     options.set_preference('browser.startup.homepage_override.mstone', 'ignore')
     options.set_preference('browser.startup.page', 0)
@@ -64,15 +57,59 @@ def setup_driver():
     options.set_preference('browser.newtabpage.enabled', False)
     options.set_preference('app.normandy.enabled', False)
     options.set_preference('services.settings.server', '')
-    return webdriver.Firefox(options=options, service=Service(executable_path=str(executable), log_output=subprocess.DEVNULL))
+    logs = ROOT / 'build/ci-logs'; logs.mkdir(parents=True, exist_ok=True)
+    service = Service(executable_path=str(executable),
+                      service_args=['--allow-system-access', '--log', 'trace'],
+                      log_output=str(logs / 'geckodriver.log'))
+    return options, service
+
+
+def chrome_async(driver, script, *args):
+    response = driver.execute_async_script('''
+      const done = arguments[arguments.length - 1];
+      const args = Array.from(arguments).slice(0, -1);
+      Promise.resolve().then(async () => {
+    ''' + script + '''
+      }).then(value => done({ok:true,value}), error => done({ok:false,error:{
+        name:String(error.name || "Error"), message:String(error.message || error),
+        result:error.result || 0, stack:String(error.stack || "")
+      }}));
+    ''', *args)
+    if not response or not response.get('ok'):
+        raise RuntimeError('Browser script failed: ' + json.dumps(response, ensure_ascii=False))
+    return response.get('value')
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--application', type=Path, default=ROOT / 'build/application')
+    parser.add_argument('--check-tools', action='store_true')
+    args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true': raise RuntimeError('Browser integration runs only in Actions')
+    import selenium
+    from selenium import webdriver
+    from selenium.webdriver.support.ui import WebDriverWait
+    phase(f'Python: {sys.executable}; Selenium: {selenium.__version__} from {selenium.__file__}')
+    options, service = driver_configuration(args.application)
+    if args.check_tools:
+        browser_args = options.to_capabilities()['moz:firefoxOptions']['args']
+        if any('system-access' in argument for argument in browser_args):
+            raise RuntimeError('System access must be granted through geckodriver, not Firefox capabilities')
+        if '--allow-system-access' not in service.command_line_args():
+            raise RuntimeError('Missing geckodriver UI testing flag')
+        phase('Selenium import and geckodriver service arguments verified')
+        service.stop()
+        return
+    if not Path(options.binary_location).is_file():
+        raise RuntimeError(f'The packaged browser binary is missing: {options.binary_location}')
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    driver = setup_driver()
-    driver.set_script_timeout(150)
+    driver = None
     try:
+        phase(f'Starting packaged browser: {options.binary_location}')
+        driver = webdriver.Firefox(options=options, service=service)
+        driver.set_script_timeout(150)
+        driver.set_page_load_timeout(45)
+        phase('WebDriver session created; importing Nullfox modules')
         driver.set_context('chrome')
         driver.execute_script('''
           const {NullfoxDownloads} = ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
@@ -83,45 +120,63 @@ def main():
         ''')
         target_root = ROOT / 'build/browser-download-tests'; target_root.mkdir(exist_ok=True)
         for path in ['/file', '/resume', '/restart', '/ignored-range']:
+            phase(f'Testing null download: {path}')
             target = str(target_root / path[1:])
-            result = driver.execute_async_script('''
-              const [url,target,done] = arguments;
-              (async () => {
+            result = chrome_async(driver, '''
+                const [url,target] = args;
                 const {Downloads} = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
                 const d = await Downloads.createDownload({source:url,target});
                 const list = await Downloads.getList(Downloads.PUBLIC); await list.add(d);
-                try { await d.start(); done({ok:d.succeeded,discarded:d.nullfoxDiscarded,hashes:d.nullfoxHashes,exists:await IOUtils.exists(target)}); }
-                catch { done({ok:false}); }
-              })();
+                await d.start();
+                return {ok:d.succeeded,discarded:d.nullfoxDiscarded,hashes:d.nullfoxHashes,exists:await IOUtils.exists(target)};
             ''', f'http://127.0.0.1:{server.server_port}{path}', target)
-            assert result.get('ok') and result.get('discarded') and not result.get('exists'), 'Null sink did not complete without a file'
+            assert result.get('ok') and result.get('discarded') and not result.get('exists'), f'Null sink did not complete without a file: {result}'
             assert result['hashes']['SHA-256'] == hashlib.sha256(BODY).hexdigest(), 'Resumed hash differs from complete body'
             assert result['hashes']['MD5'] == hashlib.md5(BODY).hexdigest(), 'Multi-hash differs'
         assert any(path == '/resume' and value.startswith('bytes=65536-') for path, value in requests_seen), 'Range resumption was not exercised'
+        phase('Testing native direct-TCP kill switch without a VPN connection')
         driver.execute_script('''
           const {NullfoxService:vpn}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
-          vpn.arm(); vpn.port=0; Services.prefs.setIntPref("nullfox.vpn.broker_port",0);
+          vpn.init(); vpn.arm(); vpn.port=0; Services.prefs.setIntPref("nullfox.vpn.broker_port",0);
         ''')
         before = len(requests_seen)
-        blocked = driver.execute_async_script('''
-          const [url,done]=arguments;
+        blocked = chrome_async(driver, '''
+          const [url]=args;
           const {NullfoxService:vpn}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
           vpn.proxy.unregisterFilter(vpn);
-          fetch(url).then(()=>done(false),()=>done(true)).finally(()=>vpn.proxy.registerFilter(vpn,0));
+          try { await fetch(url); return false; }
+          catch { return true; }
+          finally { vpn.proxy.registerFilter(vpn,0); }
         ''', f'http://127.0.0.1:{server.server_port}/must-not-arrive')
         assert blocked and before == len(requests_seen), 'Direct TCP escaped the native kill switch'
+        phase('Testing WebRTC suppression')
         driver.set_context('content'); driver.get('about:blank')
         assert driver.execute_script('return typeof RTCPeerConnection') == 'undefined', 'WebRTC was available while armed'
         driver.set_context('chrome')
-        driver.execute_async_script('''
-          const done=arguments[0];
-          ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs").NullfoxService.release().then(()=>done(true),()=>done(false));
+        chrome_async(driver, '''
+          await ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs").NullfoxService.release();
+          return true;
         ''')
+        phase('Testing packaged settings resources and hash controls')
         driver.set_context('content'); driver.get('chrome://nullfox/content/settings.xhtml')
+        WebDriverWait(driver, 15).until(lambda page: len(page.find_elements('css selector', '#hashes input')) == 18)
         assert driver.find_element('id','null-mode').get_attribute('role') == 'switch', 'Null toggle is missing'
         assert len(driver.find_elements('css selector','#hashes input')) == 18, 'Hash controls missing'
-        print('Browser integration passed: null body discard, SHA-256/MD5/BLAKE3 streaming, resume, restart, ignored Range, direct TCP kill switch, WebRTC suppression, settings controls.')
-    finally: driver.quit(); server.shutdown()
+        phase('Browser integration passed: null body discard, multi-hash streaming, resume, restart, ignored Range, direct TCP kill switch, WebRTC suppression, settings controls.')
+    finally:
+        test_failed = sys.exc_info()[0] is not None
+        try:
+            if driver is not None:
+                driver.quit()
+            else:
+                service.stop()
+        except Exception as error:
+            phase(f'WebDriver cleanup failed: {error}')
+            if not test_failed:
+                raise
+        finally:
+            server.shutdown()
+            server.server_close()
 
 if __name__ == '__main__':
     main()

@@ -288,5 +288,15 @@
         "count": 1
       }
     ]
+  },
+  "browser/installer/package-manifest.in": {
+    "sha256": "3802cdb774d97b682a6d770d586e4b90a97def908191851f8c3ea0c552b06984",
+    "edits": [
+      {
+        "before": "@RESPATH@/browser/chrome/browser.manifest",
+        "after": "@RESPATH@/browser/chrome/browser.manifest\n@RESPATH@/browser/chrome/nullfox@JAREXT@\n@RESPATH@/browser/chrome/nullfox.manifest",
+        "count": 1
+      }
+    ]
   }
 }

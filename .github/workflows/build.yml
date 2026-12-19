@@ -2,6 +2,7 @@ name: Build Nullfox
 on: workflow_dispatch
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: nullfox-build-${{ github.ref }}
   cancel-in-progress: false
@@ -39,8 +40,14 @@ jobs:
       DOTNET_NOLOGO: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Test CI process supervision and SDK discovery
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Test CI utilities
         run: python -m unittest discover -s tests -p "test_ci_*.py" -v
+      - name: Check Selenium and geckodriver preparation before compiling
+        timeout-minutes: 10
+        run: python -u ci/browser_tests.py prepare
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: 10.0.x
@@ -74,6 +81,15 @@ jobs:
           path: build/native/
           retention-days: 3
           compression-level: 0
+      - name: Preserve native and WebDriver preparation diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: native-diagnostics-${{ matrix.rid }}
+          path: build/ci-logs/
+          retention-days: 3
+          compression-level: 9
+          if-no-files-found: warn
   firefox:
     needs: native
     strategy:
@@ -132,8 +148,6 @@ jobs:
       - name: Stage browser package
         timeout-minutes: 32
         run: python -u ci/build_firefox.py package
-      - name: Run browser integration checks
-        run: python ci/verify_browser.py
       - name: Package portable executable with 7-Zip ultra
         run: python ci/package.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -152,3 +166,8 @@ jobs:
           retention-days: 3
           compression-level: 9
           if-no-files-found: warn
+  browser-tests:
+    needs: firefox
+    uses: ./.github/workflows/browser-tests.yml
+    with:
+      build_run_id: ${{ github.run_id }}
