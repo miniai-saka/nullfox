@@ -11,6 +11,7 @@ import tarfile
 import zipfile
 
 from process_runner import run_logged
+from check_overlay import check_generated_preferences
 
 ROOT = Path(__file__).resolve().parents[1]
 PHASES = ('checkout', 'patch', 'configure', 'export', 'build', 'package')
@@ -105,14 +106,7 @@ def main():
                 run(command + ['configure'], phase, source, 2700, 900)
             elif phase == 'export':
                 run(command + ['build', 'export'], phase, source, 1800, 600)
-                generated = source / 'obj-nullfox/dist/include/mozilla/StaticPrefs_nullfox.h'
-                if not generated.is_file():
-                    raise RuntimeError('StaticPrefs_nullfox.h was not exported')
-                content = generated.read_text(encoding='utf-8')
-                for getter in ('nullfox_vpn_armed', 'nullfox_vpn_broker_port'):
-                    if getter not in content:
-                        raise RuntimeError(f'Missing generated preference getter: {getter}')
-                print(f'Generated preference getters verified: {generated}', flush=True)
+                check_generated_preferences(source)
             elif phase == 'build':
                 run(command + ['build'], phase, source, 18000, 1800)
             elif phase == 'package':

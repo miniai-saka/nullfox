@@ -10,6 +10,22 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_generated_preferences(source):
+    include = Path(source) / 'obj-nullfox/dist/include/mozilla'
+    wrapper = include / 'StaticPrefs_nullfox.h'
+    definitions = include / 'StaticPrefList_nullfox.h'
+    for header in (wrapper, definitions):
+        if not header.is_file():
+            raise RuntimeError(f'{header.name} was not exported')
+    if '#include "mozilla/StaticPrefList_nullfox.h"' not in wrapper.read_text(encoding='utf-8'):
+        raise RuntimeError('StaticPrefs_nullfox.h does not include its preference definitions')
+    content = definitions.read_text(encoding='utf-8')
+    for getter in ('nullfox_vpn_armed', 'nullfox_vpn_broker_port'):
+        if not re.search(r'\b' + re.escape(getter) + r'\b', content):
+            raise RuntimeError(f'Missing generated preference getter: {getter}')
+    print(f'Generated preference wrapper and definitions verified: {include}')
+
+
 def check(source):
     source = Path(source)
     tree = ast.parse((source / 'modules/libpref/moz.build').read_text(encoding='utf-8'))
