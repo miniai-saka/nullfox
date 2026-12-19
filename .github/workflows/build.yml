@@ -82,8 +82,6 @@ jobs:
             rid: linux-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
-    env:
-      MOZ_TELEMETRY_REPORTING: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Recover runner disk
@@ -114,8 +112,14 @@ jobs:
       - name: Restore executable permissions
         if: runner.os == 'Linux'
         run: chmod +x build/native/nullfox-*
-      - name: Build pinned Firefox source
-        run: python ci/build_firefox.py
+      - name: Prepare pinned Firefox source
+        run: python ci/build_firefox.py prepare
+      - name: Configure Firefox with the official toolchain
+        run: python ci/build_firefox.py configure
+      - name: Build Firefox
+        run: python ci/build_firefox.py build
+      - name: Stage browser package
+        run: python ci/build_firefox.py package
       - name: Run browser integration checks
         run: python ci/verify_browser.py
       - name: Package portable executable with 7-Zip ultra

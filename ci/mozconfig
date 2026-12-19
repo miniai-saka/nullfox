@@ -2,6 +2,7 @@
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-nullfox
 mk_add_options MOZ_MAKE_FLAGS=-j4
 ac_add_options --enable-project=browser
+ac_add_options --enable-bootstrap
 ac_add_options --with-branding=browser/branding/unofficial
 ac_add_options --with-app-basename=Nullfox
 ac_add_options --with-app-name=nullfox
