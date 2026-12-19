@@ -96,8 +96,12 @@ def main():
             raise RuntimeError('System access must be granted through geckodriver, not Firefox capabilities')
         if '--allow-system-access' not in service.command_line_args():
             raise RuntimeError('Missing geckodriver UI testing flag')
-        phase('Selenium import and geckodriver service arguments verified')
-        service.stop()
+        try:
+            service.start()
+            phase('Selenium import, geckodriver service arguments, and WebDriver readiness verified')
+        finally:
+            if getattr(service, 'process', None) is not None:
+                service.stop()
         return
     if not Path(options.binary_location).is_file():
         raise RuntimeError(f'The packaged browser binary is missing: {options.binary_location}')
@@ -168,7 +172,7 @@ def main():
         try:
             if driver is not None:
                 driver.quit()
-            else:
+            elif getattr(service, 'process', None) is not None:
                 service.stop()
         except Exception as error:
             phase(f'WebDriver cleanup failed: {error}')
