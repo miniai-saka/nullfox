@@ -83,6 +83,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--application', type=Path, default=ROOT / 'build/application')
     parser.add_argument('--check-tools', action='store_true')
+    parser.add_argument('--skip-locale-check', action='store_true')
     args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true': raise RuntimeError('Browser integration runs only in Actions')
     import selenium
@@ -111,7 +112,7 @@ def main():
     try:
         phase(f'Starting packaged browser: {options.binary_location}')
         driver = webdriver.Firefox(options=options, service=service)
-        driver.set_script_timeout(150)
+        driver.set_script_timeout(60)
         driver.set_page_load_timeout(45)
         phase('WebDriver session created; importing Nullfox modules')
         driver.set_context('chrome')

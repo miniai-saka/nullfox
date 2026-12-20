@@ -109,9 +109,31 @@ def restore_portable():
     return runtimes[0]
 
 
+def apply_test_overlay(application):
+    """Exercise browser-only changes on an existing runtime before recompiling."""
+    archive = application / 'browser/omni.ja'
+    updated = archive.with_suffix('.updated')
+    replacements = {'modules/' + path.name: path for path in (ROOT / 'firefox').glob('Nullfox*.sys.mjs')}
+    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(updated, 'w') as target:
+        missing = replacements.keys() - set(source.namelist())
+        if missing:
+            raise RuntimeError(f'Missing runtime modules: {sorted(missing)}')
+        for info in source.infolist():
+            if info.filename.startswith(('jsloader/', 'jssubloader/')):
+                continue
+            if info.filename in replacements:
+                target.writestr(info, replacements[info.filename].read_bytes())
+            else:
+                with source.open(info) as entry, target.open(info, 'w') as output:
+                    shutil.copyfileobj(entry, output)
+    updated.replace(archive)
+    print('Testing current JavaScript modules on the retained compiled runtime; no binary is published by this test.', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('phase', choices=('prepare', 'run'))
+    parser.add_argument('--overlay-current-sources', action='store_true')
     args = parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise RuntimeError('Browser tests and tool installation run only in Actions')
@@ -119,7 +141,11 @@ def main():
         prepare()
     else:
         application = restore_portable()
-        run([python_path(), '-I', '-u', ROOT / 'ci/verify_browser.py', '--application', application],
+        command = [python_path(), '-I', '-u', ROOT / 'ci/verify_browser.py', '--application', application]
+        if args.overlay_current_sources:
+            apply_test_overlay(application)
+            command.append('--skip-locale-check')
+        run(command,
             'browser-integration', 900, 240)
 
 

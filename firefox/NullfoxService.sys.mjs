@@ -65,11 +65,12 @@ export const NullfoxService = {
       this.process?.kill();
     }
   },
-  applyFilter(_service, _uri, original) {
-    if (!this.armed) return original;
-    return this.proxy.newProxyInfoWithAuth("socks", "127.0.0.1", this.port || 9,
+  applyFilter(_uri, original, callback) {
+    if (!this.armed) { callback.onProxyFilterResult(original); return; }
+    const proxy = this.proxy.newProxyInfoWithAuth("socks", "127.0.0.1", this.port || 9,
       "nullfox", this.token || "blocked", "", "nullfox-vpn",
       Ci.nsIProxyInfo.TRANSPARENT_PROXY_RESOLVES_HOST, 0, null);
+    callback.onProxyFilterResult(proxy);
   },
   resetNetwork() {
     Services.obs.notifyObservers(null, "net:cancel-all-connections");

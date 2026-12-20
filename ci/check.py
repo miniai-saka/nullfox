@@ -25,7 +25,8 @@ for file in (ROOT / 'firefox').glob('*.mjs'):
 for file in (ROOT / 'native').rglob('*.csproj'):
     ET.parse(file)
 ET.parse(ROOT / 'firefox/settings.xhtml')
-subprocess.run(['node', '--test', str(ROOT / 'tests/policy.test.mjs')], check=True)
+subprocess.run(['node', '--experimental-vm-modules', '--test',
+                *map(str, sorted((ROOT / 'tests').glob('*.test.mjs')))], check=True)
 json.loads((ROOT / 'ci/patches.json').read_text(encoding='utf-8'))
 for workflow in (ROOT / '.github/workflows').glob('*.yml'):
     if re.search(r'\$\{\{\s*secrets\.', workflow.read_text()):

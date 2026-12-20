@@ -139,6 +139,9 @@ export class NullfoxSaver {
       QueryInterface: ChromeUtils.generateQI(["nsIStreamListener", "nsIRequestObserver"]),
       onStartRequest: channel => {
         this.channel = channel; resetTimer();
+        try {
+        // A failed channel has no HTTP response status or response headers.
+        if (!Components.isSuccessCode(channel.status)) return;
         if (channel instanceof Ci.nsIHttpChannel) {
           this.replayable = channel.requestMethod === "GET";
           const status = channel.responseStatus;
@@ -167,6 +170,10 @@ export class NullfoxSaver {
           else if (!header(channel, "Content-Encoding") && channel.contentLength >= 0) this.expected = this.count + channel.contentLength;
         } else { this.resume = false; this.replayable = false; }
         this.properties({ contentType: channel.contentType });
+        } catch (error) {
+          this.streamError = error;
+          channel.cancel(error.result || Cr.NS_ERROR_FAILURE);
+        }
       },
       onDataAvailable: (request, input, _offset, count) => {
         resetTimer(); request.suspend();

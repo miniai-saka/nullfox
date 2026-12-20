@@ -6,12 +6,20 @@ on:
         description: Build run containing the portable artifacts
         required: true
         type: string
+      overlay_current_sources:
+        description: Test the current JavaScript modules on the retained compiled runtime
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       build_run_id:
         description: Existing build run ID to test without recompiling
         required: true
         type: string
+      overlay_current_sources:
+        description: Test the current JavaScript modules without rebuilding the native code
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -49,7 +57,13 @@ jobs:
         run: python -u ci/browser_tests.py prepare
       - name: Test portable launcher and browser integration
         timeout-minutes: 20
-        run: python -u ci/browser_tests.py run
+        env:
+          NULLFOX_TEST_OVERLAY: ${{ inputs.overlay_current_sources }}
+        shell: bash
+        run: |
+          args=()
+          if [[ "$NULLFOX_TEST_OVERLAY" == "true" ]]; then args+=(--overlay-current-sources); fi
+          python -u ci/browser_tests.py run "${args[@]}"
       - name: Preserve browser test diagnostics
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
