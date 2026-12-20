@@ -77,6 +77,7 @@ def driver_configuration(application):
     logs = ROOT / 'build/ci-logs'; logs.mkdir(parents=True, exist_ok=True)
     service = Service(executable_path=str(executable),
                       service_args=['--allow-system-access', '--log', 'trace'],
+                      env={**os.environ, 'MOZ_LOG': 'nsWebSocket:4,pipnss:3'},
                       log_output=str(logs / 'geckodriver.log'))
     return options, service
 
@@ -188,7 +189,9 @@ def main():
         driver.execute_script('''
           Cc["@mozilla.org/security/x509certdb;1"].getService(Ci.nsIX509CertDB).addCertFromBase64(arguments[0],"CT,,");
         ''', network.certificate)
-        assert websocket(driver, f'wss://localhost:{network.tls_port}/ws').get('message') == 'nullfox-wss', 'Normal WSS failed'
+        assert fetch_text(driver, f'https://localhost:{network.tls_port}/probe') == 'tls-probe-ok', 'Fixture TLS validation failed'
+        wss = websocket(driver, f'wss://localhost:{network.tls_port}/ws')
+        assert wss.get('message') == 'nullfox-wss', f'Normal WSS failed: {wss}'
         driver.execute_script('''
           const {NullfoxDownloads} = ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
           NullfoxDownloads.confirmDiscard = () => true;

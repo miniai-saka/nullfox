@@ -58,16 +58,28 @@ class NetworkFixture:
         self.folder.mkdir(parents=True, exist_ok=True)
         config = self.folder / 'openssl.cnf'
         config.write_text('[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n'
-                          '[dn]\nCN=Nullfox CI fixture\n[v3]\nbasicConstraints=critical,CA:TRUE\n'
-                          'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n'
-                          'extendedKeyUsage=serverAuth\n'
-                          f'subjectAltName=DNS:{self.host},DNS:localhost,IP:127.0.0.1\n', encoding='ascii')
-        cert = self.folder / 'cert.pem'
-        key = self.folder / 'key.pem'
+                          '[dn]\nCN=Nullfox CI fixture CA\n[v3]\nbasicConstraints=critical,CA:TRUE,pathlen:0\n'
+                          'keyUsage=critical,keyCertSign,cRLSign\n', encoding='ascii')
+        cert = self.folder / 'ca.pem'
+        key = self.folder / 'ca-key.pem'
         subprocess.run([openssl_path(), 'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-days', '2',
                         '-nodes', '-config', str(config), '-keyout', str(key), '-out', str(cert)],
                        check=True, capture_output=True, timeout=30)
         self.certificate = ''.join(line for line in cert.read_text().splitlines() if not line.startswith('---'))
+        leaf_config = self.folder / 'server.cnf'
+        leaf_config.write_text('[req]\nprompt=no\ndistinguished_name=dn\n'
+                               f'[dn]\nCN={self.host}\n[v3]\nbasicConstraints=critical,CA:FALSE\n'
+                               'keyUsage=critical,digitalSignature,keyEncipherment\n'
+                               'extendedKeyUsage=serverAuth\n'
+                               f'subjectAltName=DNS:{self.host},DNS:localhost,IP:127.0.0.1\n', encoding='ascii')
+        leaf_key = self.folder / 'server-key.pem'
+        leaf_cert = self.folder / 'server.pem'
+        request = self.folder / 'server.csr'
+        subprocess.run([openssl_path(), 'req', '-new', '-newkey', 'rsa:2048', '-nodes', '-config', str(leaf_config),
+                        '-keyout', str(leaf_key), '-out', str(request)], check=True, capture_output=True, timeout=30)
+        subprocess.run([openssl_path(), 'x509', '-req', '-in', str(request), '-CA', str(cert), '-CAkey', str(key),
+                        '-CAcreateserial', '-days', '2', '-sha256', '-extfile', str(leaf_config), '-extensions', 'v3',
+                        '-out', str(leaf_cert)], check=True, capture_output=True, timeout=30)
         fixture = self
 
         class WebSocket(http.server.BaseHTTPRequestHandler):
@@ -75,6 +87,13 @@ class NetworkFixture:
             def log_message(self, *_args): pass
 
             def do_GET(self):
+                if self.path == '/probe':
+                    body = b'tls-probe-ok'
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 fixture.websocket_requests.append(self.path)
                 client_key = self.headers.get('Sec-WebSocket-Key', '')
                 if self.headers.get('Upgrade', '').lower() != 'websocket' or not client_key:
@@ -96,7 +115,7 @@ class NetworkFixture:
 
         tls = http.server.ThreadingHTTPServer(('127.0.0.1', 0), WebSocket)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
+        context.load_cert_chain(leaf_cert, leaf_key)
         tls.socket = context.wrap_socket(tls.socket, server_side=True)
         self.tls_port = tls.server_port
         self.servers.append(tls)
