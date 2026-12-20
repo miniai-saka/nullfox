@@ -10,6 +10,7 @@ internal static class Program
     internal static void Publish(BrokerEvent value) { lock (OutputGate) Console.WriteLine(JsonSerializer.Serialize(value, WireJson.Default.BrokerEvent)); }
 
     public static async Task<int> Main(string[] args) {
+        bool diagnostics = false;
         try {
             if (args.Length > 0 && args[0] == "hash") return Hashing.Run(args.Skip(1).ToArray());
             if (args.SequenceEqual(["self-test"])) { Hashing.SelfTest(); PlatformCrypto.SelfTest(); return 0; }
@@ -18,6 +19,7 @@ internal static class Program
             string? line = await Console.In.ReadLineAsync();
             if (line == null || line.Length > 32768) return 2;
             var request = JsonSerializer.Deserialize(line, WireJson.Default.ConnectRequest) ?? throw new ArgumentException("Invalid request");
+            diagnostics = request.Diagnostics;
             request.Validate();
             // EOF from the parent, including a browser crash, tears down the tunnel.
             Task parent = Task.Run(async () => { while (await Console.In.ReadLineAsync() is string command) { if (command == "stop") break; } await stop.CancelAsync(); });
@@ -25,7 +27,10 @@ internal static class Program
             finally { await stop.CancelAsync(); }
             return 0;
         } catch (OperationCanceledException) { return 0; }
-        catch { Publish(new("error", Message: "VPN helper failed. Check the profile and network connectivity.")); return 1; }
+        catch (Exception error) {
+            if (diagnostics) Console.Error.WriteLine(error);
+            Publish(new("error", Message: "VPN helper failed. Check the profile and network connectivity.")); return 1;
+        }
     }
 }
 

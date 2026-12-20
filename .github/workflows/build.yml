@@ -1,5 +1,11 @@
 name: Build Nullfox
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      native_only:
+        description: Build native helpers only for local debugging
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -91,6 +97,7 @@ jobs:
           compression-level: 9
           if-no-files-found: warn
   firefox:
+    if: ${{ !inputs.native_only }}
     needs: native
     strategy:
       fail-fast: false
