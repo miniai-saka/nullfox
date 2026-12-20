@@ -16,7 +16,7 @@ async function fixture(initial = {}) {
         password: args[4], flags: args[7], failoverProxy: args[9] };
     },
   };
-  const { NullfoxService: service } = await loadGecko("NullfoxService.sys.mjs", {
+  const { NullfoxService: service, connectionRequest } = await loadGecko("NullfoxService.sys.mjs", {
     Services: { prefs, obs: { addObserver() {}, notifyObservers() {} }, dns: { clearCache() {} } },
     ChromeUtils: { generateQI: () => function () { return this; } },
     Ci: { nsIProxyInfo: { TRANSPARENT_PROXY_RESOLVES_HOST: 1 } },
@@ -26,7 +26,7 @@ async function fixture(initial = {}) {
     "resource://gre/modules/Timer.sys.mjs": { setTimeout, clearTimeout },
   });
   service.init();
-  return { service, prefs, proxy, filters, factoryCalls };
+  return { service, prefs, proxy, filters, factoryCalls, connectionRequest };
 }
 
 function resolve(service, original) {
@@ -97,4 +97,17 @@ test("editing or removing the active profile is rejected before touching credent
   service.activeId = "active-test-profile";
   await assert.rejects(service.save({ id: service.activeId }, {}), /接続中/);
   await assert.rejects(service.remove(service.activeId), /接続中/);
+});
+
+test("IKE PSK requests include a responder identity and preserve an explicit identity and ID type", async () => {
+  const { connectionRequest } = await fixture();
+  const profile = { protocol: "ikev2", server: "vpn.invalid", localIdentity: "client.invalid" };
+  const request = connectionRequest(profile, { psk: "fixture-key" });
+  assert.equal(request.serverIdentity, profile.server);
+  assert.equal(request.localIdentityKind, "Fqdn");
+  assert.equal(request.mtu, 1360);
+  const explicit = connectionRequest({ ...profile, serverIdentity: "peer.invalid", localIdentityKind: "KeyId" }, {});
+  assert.equal(explicit.serverIdentity, "peer.invalid");
+  assert.equal(explicit.localIdentityKind, "KeyId");
+  assert.equal(profile.serverIdentity, undefined);
 });

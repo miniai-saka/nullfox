@@ -34,7 +34,7 @@
         <label for="psk">事前共有鍵（PSK）</label><input id="psk" type="password" autocomplete="new-password" placeholder="保存済みの場合、空欄で維持" />
         <label for="localIdentity">ローカルIPsec ID</label><input id="localIdentity" autocomplete="off" />
         <label for="localIdentityKind">ローカルIPsec IDの種類</label><select id="localIdentityKind"><option value="Fqdn">FQDN</option><option value="KeyId">KEY_ID</option><option value="Email">メールアドレス（RFC822）</option><option value="IPv4">IPv4アドレス</option></select>
-        <label for="serverIdentity">サーバーIPsec ID（任意）</label><input id="serverIdentity" autocomplete="off" />
+        <label for="serverIdentity">サーバーIPsec ID</label><input id="serverIdentity" autocomplete="off" placeholder="空欄の場合はVPNサーバーと同じID" />
         <label for="userName">PPPユーザー名</label><input id="userName" autocomplete="off" />
         <label for="password">PPPパスワード</label><input id="password" type="password" autocomplete="new-password" placeholder="保存済みの場合、空欄で維持" />
         <label for="dns">VPN内DNS IPv4（任意）</label><input id="dns" placeholder="未指定の場合はVPNの通知値を使用（カンマ区切り）" />

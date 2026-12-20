@@ -32,6 +32,14 @@ function putPref(name, value) {
   else Services.prefs.setStringPref(name, value);
 }
 
+export function connectionRequest(profile, secrets) {
+  const request = { ...defaults, ...profile, ...secrets };
+  // Send the expected responder identity for PSK profile selection and verify it
+  // during authentication. An explicit identity overrides the endpoint name.
+  if (request.protocol === "ikev2" && !request.serverIdentity) request.serverIdentity = request.server;
+  return request;
+}
+
 export function helperPath() {
   return PathUtils.join(Services.dirsvc.get("GreBinD", Ci.nsIFile).path,
     Services.appinfo.OS === "WINNT" ? "nullfox-helper.exe" : "nullfox-helper");
@@ -166,7 +174,7 @@ export const NullfoxService = {
       const process = await Subprocess.call({ command: helperPath(), stderr: "ignore" });
       if (generation !== this.generation) { process.kill(); return; }
       this.process = process;
-      await process.stdin.write(JSON.stringify({ ...profile, ...secrets }) + "\n");
+      await process.stdin.write(JSON.stringify(connectionRequest(profile, secrets)) + "\n");
       let buffer = "";
       while (true) {
         const chunk = await process.stdout.readString();
