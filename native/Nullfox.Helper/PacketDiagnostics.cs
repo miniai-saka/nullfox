@@ -10,11 +10,11 @@ internal sealed class PacketDiagnostics(IPAddress expectedSource)
     private long _sent, _received;
     public void Sent(ReadOnlySpan<byte> packet) {
         long count = Interlocked.Increment(ref _sent);
-        if (count <= 3) Describe("tx", packet);
+        if (count <= 12) Describe("tx", packet);
     }
     public void Received(ReadOnlySpan<byte> packet) {
         long count = Interlocked.Increment(ref _received);
-        if (count <= 3) Describe("rx", packet);
+        if (count <= 12) Describe("rx", packet);
     }
     public void Summary() => Console.Error.WriteLine($"[packet] tx={Interlocked.Read(ref _sent)} rx={Interlocked.Read(ref _received)}");
     private void Describe(string direction, ReadOnlySpan<byte> packet) {
@@ -32,7 +32,11 @@ internal sealed class PacketDiagnostics(IPAddress expectedSource)
             }
         }
         bool sourceMatches = valid && packet.Slice(12, 4).SequenceEqual(_source);
-        Console.Error.WriteLine($"[packet] {direction} bytes={packet.Length} ipv4-valid={valid} transport={transport} assigned-source={sourceMatches}");
+        bool destinationMatches = valid && packet.Slice(16, 4).SequenceEqual(_source);
+        string detail = valid ? $"protocol={packet[9]}" : "";
+        if (valid && packet[9] == 6 && packet.Length >= header + 20) detail += $" tcp-flags=0x{packet[header + 13]:x2}";
+        if (valid && packet[9] == 1 && packet.Length >= header + 2) detail += $" icmp={packet[header]}/{packet[header + 1]}";
+        Console.Error.WriteLine($"[packet] {direction} bytes={packet.Length} ipv4-valid={valid} transport={transport} assigned-source={sourceMatches} assigned-destination={destinationMatches} {detail}");
     }
     private static uint Sum(ReadOnlySpan<byte> value) {
         uint sum = 0;

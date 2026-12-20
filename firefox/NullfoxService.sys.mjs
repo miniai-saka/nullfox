@@ -20,7 +20,7 @@ const GUARDS = {
 };
 const defaults = Object.freeze({
   protocol: "ikev2", name: "", server: "", endpointAddress: "", userName: "",
-  localIdentity: "", serverIdentity: "", dns: "", mtu: 1360, dpdSeconds: 30,
+  localIdentity: "", localIdentityKind: "Fqdn", serverIdentity: "", dns: "", mtu: 1360, dpdSeconds: 30,
   childRekeySeconds: 3300, ikeRekeySeconds: 25200, dhGroup: 14,
   ikeCipher: "Aes128", ikeIntegrity: "Sha1", autoReconnect: true,
   startup: false, killSwitch: true, defaultRoute: true, includedNetworks: "",
@@ -113,6 +113,7 @@ export const NullfoxService = {
     clean.id = profile.id || Services.uuid.generateUUID().toString().slice(1, -1);
     if (!clean.name.trim() || !clean.server.trim()) throw new Error("名前とVPNサーバーを入力してください。");
     if (!["ikev2", "l2tp"].includes(clean.protocol)) throw new Error("VPN方式を確認してください。");
+    if (!["Fqdn", "KeyId", "Email", "IPv4"].includes(clean.localIdentityKind)) throw new Error("IPsec IDの種類を確認してください。");
     for (const [key, min, max] of [["mtu",576,1400],["dpdSeconds",5,600],["childRekeySeconds",60,86400],["ikeRekeySeconds",300,604800]]) {
       if (!Number.isInteger(clean[key]) || clean[key] < min || clean[key] > max) throw new Error(`${key}: ${min}〜${max}の整数を入力してください。`);
     }

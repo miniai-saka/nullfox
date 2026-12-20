@@ -27,6 +27,7 @@ internal static class TunnelSession
         var profile = new Ikev2.VpnProfile {
             Name = "Nullfox", Server = request.Server, EndpointAddress = endpoint.ToString(),
             Authentication = Ikev2.Authentication.Psk, LocalIdentity = request.LocalIdentity,
+            LocalIdentityKind = Enum.Parse<Ikev2.IdentityKind>(request.LocalIdentityKind),
             ServerIdentity = request.ServerIdentity, Mtu = request.Mtu, DpdSeconds = request.DpdSeconds,
             ChildRekeySeconds = request.ChildRekeySeconds, IkeRekeySeconds = request.IkeRekeySeconds,
             DhGroup = request.DhGroup, DefaultRoute = request.DefaultRoute, IncludedNetworks = request.IncludedNetworks,

@@ -43,6 +43,7 @@ internal sealed record ConnectRequest {
     public string UserName { get; set; } = "";
     public string Password { get; set; } = "";
     public string LocalIdentity { get; set; } = "";
+    public string LocalIdentityKind { get; set; } = "Fqdn";
     public string ServerIdentity { get; set; } = "";
     public string Dns { get; set; } = "";
     public int Mtu { get; set; } = 1360;
@@ -57,11 +58,12 @@ internal sealed record ConnectRequest {
     public bool Diagnostics { get; set; }
     public void Validate() {
         if (Protocol is null || Server is null || EndpointAddress is null || Psk is null || UserName is null ||
-            Password is null || LocalIdentity is null || ServerIdentity is null || Dns is null ||
+            Password is null || LocalIdentity is null || LocalIdentityKind is null || ServerIdentity is null || Dns is null ||
             IkeCipher is null || IkeIntegrity is null || IncludedNetworks is null) throw new ArgumentException("Null profile field");
         if (Protocol is not ("ikev2" or "l2tp") || Uri.CheckHostName(Server) is not (UriHostNameType.Dns or UriHostNameType.IPv4) || Psk.Length is 0 or > 4096 || Password.Length > 1024 ||
             Mtu is < 576 or > 1400 || DpdSeconds is < 5 or > 600 || ChildRekeySeconds is < 60 or > 86400 || IkeRekeySeconds is < 300 or > 604800 || DhGroup is not (2 or 14 or 19 or 20)) throw new ArgumentException("Invalid profile");
         if (Protocol == "ikev2" && (LocalIdentity.Length == 0 || DhGroup == 2)) throw new ArgumentException("IKEv2 requires a local identity and DH14/19/20");
+        if (LocalIdentityKind is not ("Fqdn" or "KeyId" or "Email" or "IPv4")) throw new ArgumentException("Invalid local identity type");
         if (Protocol == "l2tp" && (UserName.Length == 0 || Password.Length == 0 || DhGroup is not (2 or 14))) throw new ArgumentException("L2TP requires PPP credentials and DH2/14");
         if (!DefaultRoute && Nullfox.Ikev2.IpPrefix.ParseList(IncludedNetworks).Count == 0) throw new ArgumentException("Include at least one tunnel network");
         if (EndpointAddress.Length != 0 && !Nullfox.Ikev2.IpNumbers.TryIPv4(EndpointAddress, out _)) throw new ArgumentException("Invalid endpoint IPv4");
@@ -74,7 +76,7 @@ internal sealed record ConnectRequest {
         }) {
             var request = JsonSerializer.Deserialize(json, WireJson.Default.ConnectRequest) ?? throw new IOException("Missing profile");
             request.Validate();
-            if (!request.DefaultRoute || request.Mtu != 1360 || request.DpdSeconds != 30 || request.Dns != "")
+            if (!request.DefaultRoute || request.Mtu != 1360 || request.DpdSeconds != 30 || request.Dns != "" || request.LocalIdentityKind != "Fqdn")
                 throw new IOException("Profile JSON defaults were not preserved");
         }
         var split = JsonSerializer.Deserialize("""{"server":"vpn.invalid","psk":"fixture-key","localIdentity":"client.invalid","defaultRoute":false}""", WireJson.Default.ConnectRequest)!;
