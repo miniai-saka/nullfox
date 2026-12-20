@@ -7,7 +7,7 @@ const { NullfoxDownloads } = ChromeUtils.importESModule("resource:///modules/Nul
 const { NullfoxUserAgent } = ChromeUtils.importESModule("resource:///modules/NullfoxUserAgent.sys.mjs");
 
 const $ = id => document.getElementById(id);
-let selected = "";
+let selected = vpn.activeId || vpn.profiles[0]?.id || "";
 const numberKeys = new Set(["mtu", "dpdSeconds", "childRekeySeconds", "ikeRekeySeconds", "dhGroup"]);
 function feedback(message) { $("feedback").textContent = message; }
 async function act(callback) { try { await callback(); } catch (error) { feedback(error.message); } }
@@ -28,9 +28,11 @@ function showProfile(id) {
 }
 function refresh() {
   const select = $("profiles"); select.replaceChildren();
-  for (const profile of vpn.profiles) { const option = document.createElement("option"); option.value = profile.id; option.textContent = `${profile.name} · ${profile.protocol === "ikev2" ? "IKEv2" : "L2TP"}`; select.append(option); }
-  if (!vpn.profiles.length) { const empty = document.createElement("option"); empty.value = ""; empty.textContent = "プロファイルがありません"; select.append(empty); }
-  if (selected && vpn.profiles.some(p => p.id === selected)) select.value = selected;
+  const profiles = vpn.profiles;
+  if (selected && !profiles.some(p => p.id === selected)) showProfile(profiles[0]?.id || "");
+  if (!selected) { const empty = document.createElement("option"); empty.value = ""; empty.textContent = profiles.length ? "新しいプロファイル" : "プロファイルがありません"; select.append(empty); }
+  for (const profile of profiles) { const option = document.createElement("option"); option.value = profile.id; option.textContent = `${profile.name} · ${profile.protocol === "ikev2" ? "IKEv2" : "L2TP"}`; select.append(option); }
+  select.value = selected;
   $("vpn-status").textContent = vpn.message || (vpn.armed ? "未接続 · VPN保護により通信を遮断しています" : "未接続 · 通常の接続を使用しています");
   $("connect").disabled = !select.value || !!vpn.activeId;
   $("disconnect").disabled = !vpn.activeId;
@@ -43,14 +45,14 @@ const observer = { observe: refresh };
 Services.obs.addObserver(observer, "nullfox-status");
 window.addEventListener("unload", () => Services.obs.removeObserver(observer, "nullfox-status"), { once: true });
 $("profiles").addEventListener("change", () => { showProfile($("profiles").value); refresh(); });
-$("add").addEventListener("click", () => { showProfile(""); $("name").focus(); });
+$("add").addEventListener("click", () => { showProfile(""); refresh(); $("name").focus(); });
 $("connect").addEventListener("click", () => act(() => vpn.connect($("profiles").value)));
 $("disconnect").addEventListener("click", () => act(() => vpn.disconnect()));
 $("release").addEventListener("click", () => act(async () => {
   if (Services.prompt.confirm(window, "VPN保護を解除", "通常のインターネット接続に戻しますか？")) await vpn.release();
 }));
 $("remove").addEventListener("click", () => act(async () => {
-  if (Services.prompt.confirm(window, "プロファイルを削除", "選択したプロファイルを削除しますか？")) { await vpn.remove(selected); selected = ""; refresh(); showProfile($("profiles").value); }
+  if (Services.prompt.confirm(window, "プロファイルを削除", "選択したプロファイルを削除しますか？")) { await vpn.remove(selected); selected = vpn.profiles[0]?.id || ""; refresh(); showProfile(selected); }
 }));
 $("profile-form").addEventListener("submit", event => {
   event.preventDefault(); act(async () => {

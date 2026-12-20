@@ -337,7 +337,8 @@ def main():
         driver.execute_script('''
           const {NullfoxService:s}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
           const profile={...s.defaults,id:"active-settings-fixture",name:"Active fixture",server:"vpn.invalid",killSwitch:true};
-          Services.prefs.setStringPref("nullfox.vpn.profiles",JSON.stringify([profile]));
+          Services.prefs.setStringPref("nullfox.vpn.profiles",JSON.stringify([
+            {...profile,id:"inactive-settings-fixture",name:"Inactive fixture"},profile]));
           s.activeId=profile.id;s.state="connected";s.message="Connected fixture";
         ''')
         driver.set_context('content'); driver.get('chrome://nullfox/content/settings.xhtml')
@@ -348,6 +349,10 @@ def main():
         '''), 'Opening settings did not disable every active-profile input'
         assert driver.find_element('id','connect').get_attribute('disabled'), 'Connected settings offered a second connection'
         assert driver.find_element('id','disconnect').is_enabled(), 'Connected settings did not expose disconnect'
+        driver.execute_script('const select=document.getElementById("profiles");select.value="inactive-settings-fixture";select.dispatchEvent(new Event("change"));')
+        assert driver.find_element('id','name').is_enabled(), 'An inactive profile could not be edited'
+        driver.execute_script('const select=document.getElementById("profiles");select.value="active-settings-fixture";select.dispatchEvent(new Event("change"));')
+        assert not driver.find_element('id','name').is_enabled(), 'Selecting the active profile did not restore read-only mode'
         driver.set_context('chrome')
         if not args.skip_native_routing:
             assert 'normal-network-ok' in fetch_text(driver, f'http://{network.host}:{server.server_port}/page'), 'Opening settings replaced the active proxy with a blocked proxy'
