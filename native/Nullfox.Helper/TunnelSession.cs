@@ -141,8 +141,37 @@ internal sealed class StackBridge : IPacketSink, IDisposable
     public bool WritePacket(ReadOnlySpan<byte> packet) {
         lock (_gate) {
             Span<byte> header = stackalloc byte[4]; BinaryPrimitives.WriteInt32BigEndian(header, packet.Length);
-            try { _input.Write(header); _input.Write(packet); return true; } catch (IOException) { return false; }
+            // Process.StandardInput.BaseStream buffers small writes. A complete frame
+            // must reach the stack immediately, including DNS and TCP SYN/ACK packets.
+            try { _input.Write(header); _input.Write(packet); _input.Flush(); return true; } catch (IOException) { return false; }
         }
+    }
+    internal static async Task SelfTestAsync() {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var info = new ProcessStartInfo(Environment.ProcessPath!) {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        info.ArgumentList.Add("self-test-pipe-peer");
+        var process = Process.Start(info) ?? throw new IOException("Cannot start pipe self-test");
+        using var bridge = new StackBridge(process, cancel.Token);
+        byte[] packet = new byte[20]; packet[0] = 0x45; packet[^1] = 0xa7;
+        if (!bridge.WritePacket(packet)) throw new IOException("Packet pipe write failed");
+        byte[] received = new byte[packet.Length];
+        await process.StandardOutput.BaseStream.ReadExactlyAsync(received, cancel.Token);
+        await process.WaitForExitAsync(cancel.Token);
+        if (process.ExitCode != 0 || !packet.AsSpan().SequenceEqual(received)) throw new IOException("Packet pipe round trip failed");
+        Console.WriteLine("Small-packet process pipe round trip passed");
+    }
+    internal static async Task<int> EchoTestFrameAsync() {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var input = Console.OpenStandardInput(); using var output = Console.OpenStandardOutput();
+        byte[] header = new byte[4], packet = new byte[20];
+        await input.ReadExactlyAsync(header, cancel.Token);
+        if (BinaryPrimitives.ReadInt32BigEndian(header) != packet.Length) return 2;
+        await input.ReadExactlyAsync(packet, cancel.Token);
+        await output.WriteAsync(packet, cancel.Token); await output.FlushAsync(cancel.Token);
+        return 0;
     }
     public async Task ReadPacketsAsync(PacketConsumer consume, CancellationToken cancel) {
         byte[] packet = ArrayPool<byte>.Shared.Rent(65536), workspace = ArrayPool<byte>.Shared.Rent(65536), output = ArrayPool<byte>.Shared.Rent(65536);

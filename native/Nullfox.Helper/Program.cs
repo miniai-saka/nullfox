@@ -13,7 +13,8 @@ internal static class Program
         bool diagnostics = false;
         try {
             if (args.Length > 0 && args[0] == "hash") return Hashing.Run(args.Skip(1).ToArray());
-            if (args.SequenceEqual(["self-test"])) { ConnectRequest.SelfTest(); Hashing.SelfTest(); PlatformCrypto.SelfTest(); return 0; }
+            if (args.SequenceEqual(["self-test"])) { ConnectRequest.SelfTest(); Hashing.SelfTest(); PlatformCrypto.SelfTest(); await StackBridge.SelfTestAsync(); return 0; }
+            if (args.SequenceEqual(["self-test-pipe-peer"])) return await StackBridge.EchoTestFrameAsync();
             if (args.Length != 0) return 2;
             using var stop = new CancellationTokenSource();
             string? line = await Console.In.ReadLineAsync();
