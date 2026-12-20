@@ -54,7 +54,7 @@
     "edits": [
       {
         "before": "  NetAddr mNetAddr;",
-        "after": "  NetAddr mNetAddr;\n  bool mNullfoxAcceptedLoopback = false;",
+        "after": "  NetAddr mNetAddr;\n  bool mNullfoxAcceptedLoopback = false;\n  bool NullfoxSocketAllowed() const;",
         "count": 1
       }
     ]
@@ -69,22 +69,22 @@
       },
       {
         "before": "namespace net {\n",
-        "after": "namespace net {\n\nstatic bool NullfoxSocketAllowed(const NetAddr& addr) {\n  if (!StaticPrefs::nullfox_vpn_armed()) return true;\n  uint32_t port = StaticPrefs::nullfox_vpn_broker_port();\n  return port != 0 && addr.IsLoopbackAddr() &&\n         ntohs(addr.inet.port) == port;\n}\n",
+        "after": "namespace net {\n\nbool nsSocketTransport::NullfoxSocketAllowed() const {\n  if (!StaticPrefs::nullfox_vpn_armed() || mNullfoxAcceptedLoopback) return true;\n  uint32_t port = StaticPrefs::nullfox_vpn_broker_port();\n  if (port == 0) return false;\n  // Remote-DNS SOCKS uses a placeholder mNetAddr for the origin. The SOCKS\n  // layer connects to mProxyHost:mProxyPort instead; accept only the broker.\n  if (mProxyTransparent && mProxyTransparentResolvesHost) {\n    return mProxyPort == port &&\n           (mProxyHost.EqualsLiteral(\"127.0.0.1\") ||\n            mProxyHost.EqualsLiteral(\"::1\"));\n  }\n  return mNetAddr.IsLoopbackAddr() && ntohs(mNetAddr.inet.port) == port;\n}\n",
         "count": 1
       },
       {
         "before": "  bool isLocal;\n  IsLocal(&isLocal);",
-        "after": "  bool isLocal;\n  IsLocal(&isLocal);\n  if (!mNullfoxAcceptedLoopback && !NullfoxSocketAllowed(mNetAddr)) {\n    return NS_ERROR_CONNECTION_REFUSED;\n  }",
+        "after": "  bool isLocal;\n  IsLocal(&isLocal);\n  if (!NullfoxSocketAllowed()) {\n    return NS_ERROR_CONNECTION_REFUSED;\n  }",
         "count": 1
       },
       {
         "before": "  *countWritten = 0;",
-        "after": "  *countWritten = 0;\n  if (!mTransport->mNullfoxAcceptedLoopback && !NullfoxSocketAllowed(mTransport->mNetAddr)) {\n    return NS_ERROR_CONNECTION_REFUSED;\n  }",
+        "after": "  *countWritten = 0;\n  if (!mTransport->NullfoxSocketAllowed()) {\n    return NS_ERROR_CONNECTION_REFUSED;\n  }",
         "count": 1
       },
       {
         "before": "void nsSocketTransport::OnSocketReady(PRFileDesc* fd, int16_t outFlags) {",
-        "after": "void nsSocketTransport::OnSocketReady(PRFileDesc* fd, int16_t outFlags) {\n  if (!mNullfoxAcceptedLoopback && !NullfoxSocketAllowed(mNetAddr)) {\n    mCondition = NS_ERROR_CONNECTION_REFUSED;\n    return;\n  }",
+        "after": "void nsSocketTransport::OnSocketReady(PRFileDesc* fd, int16_t outFlags) {\n  if (!NullfoxSocketAllowed()) {\n    mCondition = NS_ERROR_CONNECTION_REFUSED;\n    return;\n  }",
         "count": 1
       },
       {

@@ -145,6 +145,7 @@ def main():
         if args.overlay_current_sources:
             apply_test_overlay(application)
             command.append('--skip-locale-check')
+            command.append('--skip-native-routing')
         run(command,
             'browser-integration', 900, 240)
 
