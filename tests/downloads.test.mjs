@@ -39,10 +39,9 @@ async function fixture({ status = 0, headersThrow = false, stalled = false } = {
     Ci: { nsIHttpChannel: HttpChannel, nsIContentPolicy: { TYPE_SAVEAS_DOWNLOAD: 1 },
       nsIPrivateBrowsingChannel: class {}, nsIHttpChannelInternal: class {} }, Cr,
   }, {
-    "resource://gre/modules/Subprocess.sys.mjs": { Subprocess: {} },
     "resource://gre/modules/NetUtil.sys.mjs": { NetUtil: { newChannel: () => channel } },
     "resource://gre/modules/Timer.sys.mjs": { setTimeout, clearTimeout },
-    "resource:///modules/NullfoxService.sys.mjs": { helperPath: () => "/unused-helper" },
+    "resource:///modules/NullfoxService.sys.mjs": { startHelper: async () => { throw new Error("No helper in transfer-only tests"); } },
     "resource:///modules/NullfoxPolicy.sys.mjs": { backoff: () => 0, validRange: () => false, selectedHashes: () => [] },
   });
   const saver = new NullfoxSaver();

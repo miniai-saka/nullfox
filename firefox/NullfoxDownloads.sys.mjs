@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { Subprocess } from "resource://gre/modules/Subprocess.sys.mjs";
 import { NetUtil } from "resource://gre/modules/NetUtil.sys.mjs";
 import { setTimeout, clearTimeout } from "resource://gre/modules/Timer.sys.mjs";
-import { helperPath } from "resource:///modules/NullfoxService.sys.mjs";
+import { startHelper } from "resource:///modules/NullfoxService.sys.mjs";
 import { backoff, validRange, selectedHashes } from "resource:///modules/NullfoxPolicy.sys.mjs";
 
 const pref = (key, fallback) => typeof fallback === "number"
@@ -19,7 +18,7 @@ function settings() {
 class HashWorker {
   static async start(names) {
     const value = new HashWorker();
-    value.process = await Subprocess.call({ command: helperPath(), arguments: ["hash", ...names], stderr: "ignore" });
+    value.process = await startHelper(["hash", ...names]);
     return value;
   }
   write(bytes) { return this.process.stdin.write(bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength

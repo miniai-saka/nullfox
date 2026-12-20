@@ -333,6 +333,31 @@ def main():
           catch (error) { return error.result === Cr.NS_ERROR_CONNECTION_REFUSED; }
         ''')
         assert blocked_udp, 'Direct UDP was available while armed'
+        phase('Testing settings against the shared active VPN service')
+        driver.execute_script('''
+          const {NullfoxService:s}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
+          const profile={...s.defaults,id:"active-settings-fixture",name:"Active fixture",server:"vpn.invalid",killSwitch:true};
+          Services.prefs.setStringPref("nullfox.vpn.profiles",JSON.stringify([profile]));
+          s.activeId=profile.id;s.state="connected";s.message="Connected fixture";
+        ''')
+        driver.set_context('content'); driver.get('chrome://nullfox/content/settings.xhtml')
+        WebDriverWait(driver, 15).until(lambda page: page.find_element('id', 'profiles').get_attribute('value') == 'active-settings-fixture')
+        assert driver.execute_script('''
+          const fields=[...document.querySelectorAll("#profile-fields input,#profile-fields select,#profile-fields textarea,#profile-fields button")];
+          return fields.length>20 && fields.every(field=>field.matches(":disabled")) && !document.getElementById("readonly").hidden;
+        '''), 'Opening settings did not disable every active-profile input'
+        assert driver.find_element('id','connect').get_attribute('disabled'), 'Connected settings offered a second connection'
+        assert driver.find_element('id','disconnect').is_enabled(), 'Connected settings did not expose disconnect'
+        driver.set_context('chrome')
+        if not args.skip_native_routing:
+            assert 'normal-network-ok' in fetch_text(driver, f'http://{network.host}:{server.server_port}/page'), 'Opening settings replaced the active proxy with a blocked proxy'
+        driver.set_context('content'); driver.find_element('id','disconnect').click()
+        driver.set_context('chrome')
+        WebDriverWait(driver, 15).until(lambda page: page.execute_script('''
+          const {NullfoxService:s}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
+          return s.activeId===null && s.port===0 && s.armed;
+        '''))
+        driver.execute_script('Services.prefs.setStringPref("nullfox.vpn.profiles","[]");')
         phase('Testing native direct-TCP kill switch without a VPN connection')
         driver.execute_script('''
           const {NullfoxService:vpn}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");

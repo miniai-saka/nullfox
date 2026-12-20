@@ -45,6 +45,14 @@ export function helperPath() {
     Services.appinfo.OS === "WINNT" ? "nullfox-helper.exe" : "nullfox-helper");
 }
 
+export async function startHelper(args = []) {
+  // On Windows, "ignore" inherits stderr and can fail with detached GUI
+  // handles. Use an owned pipe and discard bytes without decoding or logging.
+  const process = await Subprocess.call({ command: helperPath(), arguments: args, stderr: "pipe" });
+  (async () => { while ((await process.stderr.read()).byteLength) {} })().catch(() => {});
+  return process;
+}
+
 export const NullfoxService = {
   defaults, activeId: null, state: "disconnected", port: 0, token: "", message: "",
   process: null, generation: 0, retryTimer: null, failures: 0,
@@ -171,7 +179,7 @@ export const NullfoxService = {
     try {
       const secrets = await this.secret(profile.id);
       if (generation !== this.generation) return;
-      const process = await Subprocess.call({ command: helperPath(), stderr: "ignore" });
+      const process = await startHelper();
       if (generation !== this.generation) { process.kill(); return; }
       this.process = process;
       await process.stdin.write(JSON.stringify(connectionRequest(profile, secrets)) + "\n");
@@ -193,7 +201,11 @@ export const NullfoxService = {
         }
       }
       throw new Error("VPN接続が切断されました。");
-    } catch {
+    } catch (error) {
+      if (Services.prefs.getBoolPref("nullfox.vpn.diagnostics", false)) {
+        this.diagnosticError = `${error.name}: ${error.message}`;
+        console.error("Nullfox VPN connection failed", error);
+      }
       if (generation !== this.generation) return;
       this.process?.kill(); this.process = null;
       this.port = 0; this.token = ""; Services.prefs.setIntPref("nullfox.vpn.broker_port", 0); this.resetNetwork();

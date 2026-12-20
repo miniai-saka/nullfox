@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { NullfoxService as vpn } from "resource:///modules/NullfoxService.sys.mjs";
-import { HASHES } from "resource:///modules/NullfoxPolicy.sys.mjs";
-import { NullfoxDownloads } from "resource:///modules/NullfoxDownloads.sys.mjs";
-import { NullfoxUserAgent } from "resource:///modules/NullfoxUserAgent.sys.mjs";
+// The document's module loader has a separate module map. Stateful services must
+// come from the same privileged loader used by BrowserGlue and DownloadCore.
+const { NullfoxService: vpn } = ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
+const { HASHES } = ChromeUtils.importESModule("resource:///modules/NullfoxPolicy.sys.mjs");
+const { NullfoxDownloads } = ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
+const { NullfoxUserAgent } = ChromeUtils.importESModule("resource:///modules/NullfoxUserAgent.sys.mjs");
 
 const $ = id => document.getElementById(id);
 let selected = "";
