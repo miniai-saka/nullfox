@@ -12,9 +12,10 @@ import zipfile
 
 from process_runner import run_logged
 from check_overlay import check_generated_preferences
+from localization import release_plan
 
 ROOT = Path(__file__).resolve().parents[1]
-PHASES = ('checkout', 'patch', 'configure', 'export', 'build', 'package')
+PHASES = ('checkout', 'locales', 'patch', 'configure', 'export', 'build', 'package')
 
 
 def stage_application(source):
@@ -49,8 +50,10 @@ def stage_application(source):
     for name in ['LICENSE', 'LICENSE-MPL-2.0', 'THIRD_PARTY_NOTICES.md']:
         shutil.copy2(ROOT / name, out / ('Nullfox-' + name))
     upstream = json.loads((ROOT / 'upstream.json').read_text())
+    locales = json.loads((ROOT / 'ci/locales.json').read_text(encoding='utf-8'))
     (out / 'Nullfox-Source.txt').write_text(
-        'Source: https://github.com/miniai-saka/nullfox\nFirefox upstream: ' + upstream['commit'] + '\n', encoding='utf-8')
+        'Source: https://github.com/miniai-saka/nullfox\nFirefox upstream: ' + upstream['commit'] +
+        '\nLocalization source: ' + locales['repository'] + '\nLocalization revision: ' + locales['revision'] + '\n', encoding='utf-8')
     print(f'Packaged runtime staged in {out}', flush=True)
 
 
@@ -58,8 +61,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('phase', choices=('all', 'prepare', *PHASES), default='all', nargs='?')
     args = parser.parse_args()
-    phases = PHASES if args.phase == 'all' else ('checkout', 'patch') if args.phase == 'prepare' else (args.phase,)
+    phases = PHASES if args.phase == 'all' else ('checkout', 'locales', 'patch') if args.phase == 'prepare' else (args.phase,)
     source = Path(os.environ['RUNNER_TEMP']) / 'nullfox-source'
+    l10n = Path(os.environ['RUNNER_TEMP']) / 'nullfox-l10n'
     upstream = json.loads((ROOT / 'upstream.json').read_text())
     env = os.environ.copy()
     # Taskcluster-specific mode prevents local toolchain graph generation.
@@ -89,12 +93,25 @@ def main():
             if actual != upstream['commit']:
                 raise RuntimeError('Unexpected upstream commit')
             print(f'Pinned upstream commit verified: {actual}', flush=True)
+        elif phase == 'locales':
+            plan = release_plan(source)
+            run(['git', '-c', 'core.autocrlf=false', 'init', str(l10n)], 'l10n-init', ROOT, 60, 30)
+            run(['git', '-C', str(l10n), '-c', 'core.autocrlf=false', '-c', 'http.lowSpeedLimit=1024',
+                 '-c', 'http.lowSpeedTime=120', 'fetch', '--progress', '--depth=1', '--no-tags',
+                 plan['repository'] + '.git', plan['revision']], 'l10n-fetch', ROOT, 1200, 300)
+            run(['git', '-C', str(l10n), '-c', 'core.autocrlf=false', 'checkout', '--detach', 'FETCH_HEAD'],
+                'l10n-checkout', ROOT, 300, 180)
+            actual = subprocess.check_output(['git', '-C', str(l10n), 'rev-parse', 'HEAD'], text=True, timeout=30).strip()
+            if actual != plan['revision']:
+                raise RuntimeError('Unexpected localization commit')
+            print(f"Pinned translations verified: {len(plan['locales'])} locales", flush=True)
         elif phase == 'patch':
             run([sys.executable, '-u', str(ROOT / 'ci/apply_overlay.py'), str(source)], 'apply-overlay', ROOT, 180, 120)
             config = (ROOT / 'ci/mozconfig').read_text(encoding='utf-8')
             if os.name == 'nt':
                 # MSVC and the Windows SDK come from the hosted runner.
                 config = config.replace('--enable-bootstrap\n', '--enable-bootstrap=-vs\n')
+            config += f'ac_add_options --with-l10n-base="{l10n.as_posix()}"\n'
             (source / '.mozconfig').write_text(config, encoding='utf-8', newline='\n')
             run([sys.executable, '-u', str(ROOT / 'ci/check_overlay.py'), str(source)], 'check-overlay', ROOT, 120, 60)
             print('Required Mozilla compiler tools will be fetched during configure.', flush=True)
@@ -110,7 +127,8 @@ def main():
             elif phase == 'build':
                 run(command + ['build'], phase, source, 18000, 1800)
             elif phase == 'package':
-                run(command + ['package'], phase, source, 1800, 600)
+                plan = release_plan(source)
+                run(command + ['package-multi-locale', '--locales', *plan['locales']], phase, source, 3600, 900)
                 stage_application(source)
 
 

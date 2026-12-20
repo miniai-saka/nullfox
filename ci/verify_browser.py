@@ -10,8 +10,11 @@ from pathlib import Path
 import socket
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'ci'))
+from network_fixture import NetworkFixture, check_tools
 BODY = bytes(range(256)) * 2048
 requests_seen = []
 
@@ -24,6 +27,17 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args): pass
     def do_GET(self):
         requests_seen.append((self.path, self.headers.get('Range', '')))
+        if self.path == '/page':
+            body = b'<!doctype html><title>Nullfox network fixture</title><p>normal-network-ok</p>'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path in {'/not-found', '/unavailable'}:
+            self.send_error(404 if self.path == '/not-found' else 503)
+            return
         seen = sum(path == self.path for path, _ in requests_seen)
         start = int(self.headers.get('Range', 'bytes=0-').split('=')[1].split('-')[0])
         if self.path == '/ignored-range': start = 0
@@ -35,6 +49,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if start: self.send_header('Content-Range', f'bytes {start}-{len(BODY)-1}/{len(BODY)}')
         self.end_headers()
         try:
+            if self.path == '/stalled':
+                time.sleep(2)
             self.wfile.write(BODY[start:65536] if partial else BODY[start:]); self.wfile.flush()
             if partial: self.connection.shutdown(socket.SHUT_RDWR)
         except (BrokenPipeError, ConnectionResetError, OSError): pass
@@ -48,6 +64,7 @@ def driver_configuration(application):
     binary = application / ('nullfox.exe' if os.name == 'nt' else 'nullfox')
     if not binary.exists(): binary = binary.with_name('firefox.exe' if os.name == 'nt' else 'firefox')
     options.binary_location = str(binary)
+    options.accept_insecure_certs = False
     options.add_argument('-headless')
     options.set_preference('browser.shell.checkDefaultBrowser', False)
     options.set_preference('browser.startup.homepage_override.mstone', 'ignore')
@@ -79,6 +96,46 @@ def chrome_async(driver, script, *args):
         raise RuntimeError('Browser script failed: ' + json.dumps(response, ensure_ascii=False))
     return response.get('value')
 
+
+def dns_lookup(driver, host):
+    return chrome_async(driver, '''
+      const [host] = args;
+      return await new Promise(resolve => {
+        const listener = { QueryInterface: ChromeUtils.generateQI(["nsIDNSListener"]),
+          onLookupComplete(_request, _record, status) { resolve({ok:Components.isSuccessCode(status),status}); }
+        };
+        try { Services.dns.asyncResolve(host, Ci.nsIDNSService.RESOLVE_TYPE_DEFAULT,
+          Ci.nsIDNSService.RESOLVE_BYPASS_CACHE, null, listener, null, {}); }
+        catch (error) { resolve({ok:false,status:error.result}); }
+      });
+    ''', host)
+
+
+def fetch_text(driver, url):
+    return chrome_async(driver, '''
+      const response = await fetch(args[0], {credentials:"omit", signal:AbortSignal.timeout(30000)});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.text();
+    ''', url)
+
+
+def websocket(driver, url, bypass_filter=False):
+    return chrome_async(driver, '''
+      const [url,bypass] = args;
+      const {NullfoxService:vpn}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
+      if (bypass) vpn.proxy.unregisterFilter(vpn);
+      try {
+        const message = await new Promise((resolve,reject) => {
+          const ws = new WebSocket(url);
+          const timer = setTimeout(() => { ws.close(); reject(new Error("WSS timeout")); },15000);
+          ws.onmessage = event => { clearTimeout(timer); resolve(event.data); ws.close(); };
+          ws.onerror = () => { clearTimeout(timer); reject(new Error("WSS connection rejected")); };
+        });
+        return {connected:true,message};
+      } catch (error) { return {connected:false,error:String(error)}; }
+      finally { if (bypass) vpn.proxy.registerFilter(vpn,0); }
+    ''', url, bypass_filter)
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--application', type=Path, default=ROOT / 'build/application')
@@ -99,6 +156,7 @@ def main():
             raise RuntimeError('Missing geckodriver UI testing flag')
         try:
             service.start()
+            check_tools()
             phase('Selenium import, geckodriver service arguments, and WebDriver readiness verified')
         finally:
             if getattr(service, 'process', None) is not None:
@@ -109,13 +167,28 @@ def main():
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     driver = None
+    network = None
     try:
+        network = NetworkFixture(ROOT / 'build/network-fixtures', server.server_port).__enter__()
         phase(f'Starting packaged browser: {options.binary_location}')
         driver = webdriver.Firefox(options=options, service=service)
         driver.set_script_timeout(60)
         driver.set_page_load_timeout(45)
         phase('WebDriver session created; importing Nullfox modules')
         driver.set_context('chrome')
+        phase('Testing normal DNS, hostname navigation, HTTPS, and TLS-validated WebSockets')
+        assert dns_lookup(driver, 'localhost')['ok'], 'Normal localhost DNS failed'
+        assert dns_lookup(driver, 'example.com')['ok'], 'Normal public DNS failed'
+        assert 'Example Domain' in fetch_text(driver, 'https://example.com/'), 'Normal HTTPS failed'
+        assert fetch_text(driver, 'https://www.mozilla.org/robots.txt'), 'Second HTTPS origin failed'
+        driver.set_context('content'); driver.get(f'http://localhost:{server.server_port}/page')
+        assert 'normal-network-ok' in driver.page_source, 'Hostname navigation failed'
+        rtc_before = driver.execute_script('return typeof RTCPeerConnection')
+        driver.set_context('chrome')
+        driver.execute_script('''
+          Cc["@mozilla.org/security/x509certdb;1"].getService(Ci.nsIX509CertDB).addCertFromBase64(arguments[0],"CT,,");
+        ''', network.certificate)
+        assert websocket(driver, f'wss://localhost:{network.tls_port}/ws').get('message') == 'nullfox-wss', 'Normal WSS failed'
         driver.execute_script('''
           const {NullfoxDownloads} = ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
           NullfoxDownloads.confirmDiscard = () => true;
@@ -139,10 +212,43 @@ def main():
             assert result['hashes']['SHA-256'] == hashlib.sha256(BODY).hexdigest(), 'Resumed hash differs from complete body'
             assert result['hashes']['MD5'] == hashlib.md5(BODY).hexdigest(), 'Multi-hash differs'
         assert any(path == '/resume' and value.startswith('bytes=65536-') for path, value in requests_seen), 'Range resumption was not exercised'
+        phase('Testing HTTP failures, retry limits, timeouts, and absence of failed null files')
+        driver.execute_script('''
+          Services.prefs.setIntPref("nullfox.downloads.retries",2);
+          Services.prefs.setIntPref("nullfox.downloads.timeoutMs",1000);
+        ''')
+        for path, expected_attempts in [('/not-found',1), ('/unavailable',3), ('/stalled',3)]:
+            result = chrome_async(driver, '''
+              const [url,target]=args;
+              const {Downloads}=ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+              const d=await Downloads.createDownload({source:url,target});
+              let failed=false; try { await d.start(); } catch { failed=true; }
+              return {failed,exists:await IOUtils.exists(target)};
+            ''', f'http://127.0.0.1:{server.server_port}{path}', str(target_root / path[1:]))
+            assert result['failed'] and not result['exists'], f'Failed null download was not settled: {path}: {result}'
+            attempts = sum(name == path for name, _ in requests_seen)
+            assert attempts == expected_attempts, f'Unexpected retry count for {path}: {attempts}'
+        phase('Testing authenticated SOCKS remote DNS and WSS routing')
+        driver.execute_script('''
+          const {NullfoxService:vpn}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
+          vpn.init(); vpn.arm(); vpn.port=arguments[0]; vpn.token=arguments[1];
+          Services.prefs.setIntPref("nullfox.vpn.broker_port",vpn.port); vpn.resetNetwork();
+        ''', network.socks_port, network.token)
+        assert 'normal-network-ok' in fetch_text(driver, f'http://{network.host}:{server.server_port}/page'), 'SOCKS HTTP failed'
+        assert websocket(driver, f'wss://{network.host}:{network.tls_port}/ws').get('message') == 'nullfox-wss', 'SOCKS WSS failed'
+        assert any(port == server.server_port and kind == 3 for host, port, kind in network.destinations if host == network.host), 'HTTP resolved its destination outside SOCKS'
+        assert any(port == network.tls_port and kind == 3 for host, port, kind in network.destinations if host == network.host), 'WSS resolved its destination outside SOCKS'
+        assert not dns_lookup(driver, 'example.com')['ok'], 'Direct DNS was available while armed'
+        blocked_udp = driver.execute_script('''
+          const socket=Cc["@mozilla.org/network/udp-socket;1"].createInstance(Ci.nsIUDPSocket);
+          try { socket.init(-1,true,Services.scriptSecurityManager.getSystemPrincipal()); socket.close(); return false; }
+          catch (error) { return error.result === Cr.NS_ERROR_CONNECTION_REFUSED; }
+        ''')
+        assert blocked_udp, 'Direct UDP was available while armed'
         phase('Testing native direct-TCP kill switch without a VPN connection')
         driver.execute_script('''
           const {NullfoxService:vpn}=ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs");
-          vpn.init(); vpn.arm(); vpn.port=0; Services.prefs.setIntPref("nullfox.vpn.broker_port",0);
+          vpn.port=0; Services.prefs.setIntPref("nullfox.vpn.broker_port",0); vpn.resetNetwork();
         ''')
         before = len(requests_seen)
         blocked = chrome_async(driver, '''
@@ -154,6 +260,9 @@ def main():
           finally { vpn.proxy.registerFilter(vpn,0); }
         ''', f'http://127.0.0.1:{server.server_port}/must-not-arrive')
         assert blocked and before == len(requests_seen), 'Direct TCP escaped the native kill switch'
+        before_wss = len(network.websocket_requests)
+        assert not websocket(driver, f'wss://localhost:{network.tls_port}/blocked', True)['connected'], 'Direct WSS escaped the native kill switch'
+        assert before_wss == len(network.websocket_requests), 'A blocked WSS request reached the fixture'
         phase('Testing WebRTC suppression')
         driver.set_context('content'); driver.get('about:blank')
         assert driver.execute_script('return typeof RTCPeerConnection') == 'undefined', 'WebRTC was available while armed'
@@ -162,12 +271,37 @@ def main():
           await ChromeUtils.importESModule("resource:///modules/NullfoxService.sys.mjs").NullfoxService.release();
           return true;
         ''')
+        phase('Testing normal networking after protection is released')
+        assert dns_lookup(driver, 'example.com')['ok'], 'Public DNS was not restored'
+        assert 'normal-network-ok' in fetch_text(driver, f'http://localhost:{server.server_port}/page'), 'Direct HTTP was not restored'
+        assert websocket(driver, f'wss://localhost:{network.tls_port}/restored').get('message') == 'nullfox-wss', 'WSS was not restored'
+        driver.set_context('content'); driver.get('about:blank')
+        assert driver.execute_script('return typeof RTCPeerConnection') == rtc_before, 'WebRTC preference was not restored'
+        driver.set_context('chrome')
+        if not args.skip_locale_check:
+            phase('Testing all bundled languages and Japanese Fluent resources')
+            expected_locales = json.loads((ROOT / 'ci/locales.json').read_text())['locales']
+            language = chrome_async(driver, '''
+              const available=Services.locale.availableLocales;
+              const previous=Services.locale.requestedLocales;
+              Services.locale.requestedLocales=["ja"];
+              try {
+                const localization=new Localization(["browser/menubar.ftl"]);
+                const [message]=await localization.formatMessages(["menu-file"]);
+                const attributes=message.attributes;
+                const label=Array.isArray(attributes) ? attributes.find(a=>a.name==="label")?.value : attributes.label;
+                return {available,label,selected:Services.locale.appLocaleAsBCP47};
+              } finally { Services.locale.requestedLocales=previous; }
+            ''')
+            assert set(expected_locales).issubset(language['available']), f'Missing UI locales: {set(expected_locales) - set(language["available"])}'
+            assert language['selected'] == 'ja' and 'ファイル' in language['label'], f'Japanese UI resources did not load: {language}'
         phase('Testing packaged settings resources and hash controls')
         driver.set_context('content'); driver.get('chrome://nullfox/content/settings.xhtml')
         WebDriverWait(driver, 15).until(lambda page: len(page.find_elements('css selector', '#hashes input')) == 18)
         assert driver.find_element('id','null-mode').get_attribute('role') == 'switch', 'Null toggle is missing'
         assert len(driver.find_elements('css selector','#hashes input')) == 18, 'Hash controls missing'
-        phase('Browser integration passed: null body discard, multi-hash streaming, resume, restart, ignored Range, direct TCP kill switch, WebRTC suppression, settings controls.')
+        phase('Browser integration passed: normal DNS/HTTPS/WSS, null downloads, multi-hash, retries/timeouts, SOCKS remote DNS and WSS, direct DNS/UDP/TCP/WSS blocking, networking restoration, and settings.' +
+              (' Locale checks deferred until the multi-locale build.' if args.skip_locale_check else ' All bundled locales and Japanese UI resources verified.'))
     finally:
         test_failed = sys.exc_info()[0] is not None
         try:
@@ -180,6 +314,8 @@ def main():
             if not test_failed:
                 raise
         finally:
+            if network is not None:
+                network.__exit__()
             server.shutdown()
             server.server_close()
 

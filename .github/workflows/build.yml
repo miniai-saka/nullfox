@@ -134,6 +134,9 @@ jobs:
       - name: Fetch pinned Firefox source
         timeout-minutes: 22
         run: python -u ci/build_firefox.py checkout
+      - name: Fetch release-matched translations for all supported desktop languages
+        timeout-minutes: 27
+        run: python -u ci/build_firefox.py locales
       - name: Apply and check Firefox changes
         timeout-minutes: 5
         run: python -u ci/build_firefox.py patch
@@ -145,8 +148,8 @@ jobs:
         run: python -u ci/build_firefox.py export
       - name: Build Firefox
         run: python -u ci/build_firefox.py build
-      - name: Stage browser package
-        timeout-minutes: 32
+      - name: Package browser with all supported desktop languages
+        timeout-minutes: 62
         run: python -u ci/build_firefox.py package
       - name: Package portable executable with 7-Zip ultra
         run: python ci/package.py

@@ -133,46 +133,58 @@ export class NullfoxSaver {
     const done = Promise.withResolvers();
     this.pending = Promise.resolve(); this.expected = -1;
     let timer;
-    const resetTimer = () => { clearTimeout(timer); timer = setTimeout(() => this.channel?.cancel(Cr.NS_ERROR_NET_TIMEOUT), timeout); };
+    const failStream = (request, error) => {
+      this.streamError = error; this.resume = false;
+      request.cancel(error.result || Cr.NS_ERROR_FAILURE);
+      try { request.resume(); } catch {}
+    };
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        this.worker?.abort();
+        if (this.channel) failStream(this.channel, Components.Exception("Download timed out", Cr.NS_ERROR_NET_TIMEOUT));
+      }, timeout);
+    };
     const initialOffset = this.count;
     const listener = {
       QueryInterface: ChromeUtils.generateQI(["nsIStreamListener", "nsIRequestObserver"]),
       onStartRequest: channel => {
         this.channel = channel; resetTimer();
         try {
-        // A failed channel has no HTTP response status or response headers.
-        if (!Components.isSuccessCode(channel.status)) return;
-        if (channel instanceof Ci.nsIHttpChannel) {
-          this.replayable = channel.requestMethod === "GET";
-          const status = channel.responseStatus;
-          const range = header(channel, "Content-Range");
-          const etag = header(channel, "ETag"), modified = header(channel, "Last-Modified");
-          const validator = etag && !etag.startsWith("W/") ? etag : modified;
-          if (status === 206 && (!validRange(range, initialOffset) || (initialOffset && this.validator !== validator))) {
-            this.resume = false; channel.cancel(Cr.NS_ERROR_ENTITY_CHANGED); return;
-          }
-          if (initialOffset && this.resume && status !== 206) {
-            this.resume = false;
-            if (status === 200) {
-              channel.suspend(); this.count = 0;
-              this.pending = this.pending.then(async () => { this.worker.abort(); this.worker = await HashWorker.start(settings().hashes); channel.resume(); });
-            } else { channel.cancel(Cr.NS_ERROR_NOT_RESUMABLE); return; }
-          }
-          if (status < 200 || status >= 300) {
-            this.httpStatus = status; channel.cancel(Cr.NS_ERROR_FAILURE); return;
-          }
-          if (this.download.source.allowHttpStatus && !this.download.source.allowHttpStatus(this.download, status)) {
-            this.nonRetryable = true; channel.cancel(Cr.NS_ERROR_FAILURE); return;
-          }
-          this.validator = validator;
-          this.resume = !!this.validator && this.replayable && !header(channel, "Content-Encoding");
-          if (status === 206) this.expected = Number(range.split("/")[1]);
-          else if (!header(channel, "Content-Encoding") && channel.contentLength >= 0) this.expected = this.count + channel.contentLength;
-        } else { this.resume = false; this.replayable = false; }
-        this.properties({ contentType: channel.contentType });
+          // A failed channel has no HTTP response status or response headers.
+          if (!Components.isSuccessCode(channel.status)) return;
+          if (channel instanceof Ci.nsIHttpChannel) {
+            this.replayable = channel.requestMethod === "GET";
+            const status = channel.responseStatus;
+            const range = header(channel, "Content-Range");
+            const etag = header(channel, "ETag"), modified = header(channel, "Last-Modified");
+            const validator = etag && !etag.startsWith("W/") ? etag : modified;
+            if (status === 206 && (!validRange(range, initialOffset) || (initialOffset && this.validator !== validator))) {
+              this.resume = false; channel.cancel(Cr.NS_ERROR_ENTITY_CHANGED); return;
+            }
+            if (initialOffset && this.resume && status !== 206) {
+              this.resume = false;
+              if (status === 200) {
+                channel.suspend(); this.count = 0;
+                this.pending = this.pending.then(async () => {
+                  this.worker.abort(); this.worker = await HashWorker.start(settings().hashes); channel.resume();
+                }).catch(error => failStream(channel, error));
+              } else { channel.cancel(Cr.NS_ERROR_NOT_RESUMABLE); return; }
+            }
+            if (status < 200 || status >= 300) {
+              this.httpStatus = status; channel.cancel(Cr.NS_ERROR_FAILURE); return;
+            }
+            if (this.download.source.allowHttpStatus && !this.download.source.allowHttpStatus(this.download, status)) {
+              this.nonRetryable = true; channel.cancel(Cr.NS_ERROR_FAILURE); return;
+            }
+            this.validator = validator;
+            this.resume = !!this.validator && this.replayable && !header(channel, "Content-Encoding");
+            if (status === 206) this.expected = Number(range.split("/")[1]);
+            else if (!header(channel, "Content-Encoding") && channel.contentLength >= 0) this.expected = this.count + channel.contentLength;
+          } else { this.resume = false; this.replayable = false; }
+          this.properties({ contentType: channel.contentType });
         } catch (error) {
-          this.streamError = error;
-          channel.cancel(error.result || Cr.NS_ERROR_FAILURE);
+          failStream(channel, error);
         }
       },
       onDataAvailable: (request, input, _offset, count) => {
@@ -184,7 +196,7 @@ export class NullfoxSaver {
           if (this._canceled) throw new Error("Canceled");
           await this.worker.write(bytes); this.count += count;
           this.progress(this.count, this.expected, false); request.resume(); resetTimer();
-        }).catch(error => { this.streamError = error; request.cancel(Cr.NS_ERROR_FAILURE); try { request.resume(); } catch {} });
+        }).catch(error => failStream(request, error));
       },
       onStopRequest: (_request, status) => {
         clearTimeout(timer);
