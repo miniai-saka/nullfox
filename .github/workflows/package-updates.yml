@@ -1,0 +1,85 @@
+name: Package verified runtime updates
+on:
+  workflow_dispatch:
+    inputs:
+      base_build_run_id:
+        description: Successful full browser build with identical compiled inputs
+        required: true
+        type: string
+      native_build_run_id:
+        description: Successful helper build with identical current native sources
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Check sources and packaging provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BUILD_RUN_ID: ${{ inputs.base_build_run_id }}
+          NATIVE_BUILD_RUN_ID: ${{ inputs.native_build_run_id }}
+        run: |
+          python ci/check.py
+          python ci/repackage.py validate
+      - name: Install Linux runtime and packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends 7zip libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 libxt6t64 libx11-xcb1 libdrm2 libgbm1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: nullfox-${{ matrix.rid }}
+          path: dist
+          run-id: ${{ inputs.base_build_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-${{ matrix.rid }}
+          path: build/native
+          run-id: ${{ inputs.native_build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Restore native executable permissions
+        if: runner.os == 'Linux'
+        run: chmod +x build/native/nullfox-*
+      - name: Stage updated runtime and native helpers
+        run: python -u ci/repackage.py stage
+      - name: Package portable executable with 7-Zip ultra
+        run: python -u ci/package.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: nullfox-${{ matrix.rid }}
+          path: dist/*.7z
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - name: Preserve failed package diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-diagnostics-${{ matrix.rid }}
+          path: build/ci-logs/
+          retention-days: 3
+          compression-level: 9
+          if-no-files-found: warn
+  browser-tests:
+    needs: package
+    uses: ./.github/workflows/browser-tests.yml
+    with:
+      build_run_id: ${{ github.run_id }}

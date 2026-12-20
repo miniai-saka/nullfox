@@ -131,7 +131,7 @@ def apply_test_overlay(application):
         for name in replacements.keys() - names:
             target.writestr(name, replacements[name].read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     updated.replace(archive)
-    print('Testing current JavaScript modules on the retained compiled runtime; no binary is published by this test.', flush=True)
+    print('Applied current Nullfox modules and settings to the retained compiled runtime.', flush=True)
 
 
 def main():
