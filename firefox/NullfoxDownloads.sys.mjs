@@ -106,6 +106,7 @@ export class NullfoxSaver {
   async execute(progress, properties) {
     this._canceled = false; this.count = 0; this.validator = ""; this.resume = false;
     if (!NullfoxDownloads.confirmDiscard()) {
+      this.download.cancel().catch(() => {});
       this.cancel(); throw Components.Exception("Null download canceled", Cr.NS_BINDING_ABORTED);
     }
     const policy = settings();
@@ -120,6 +121,8 @@ export class NullfoxSaver {
           this.hashes = await this.worker.finish(); this.worker = null;
           this.download.nullfoxHashes = this.hashes; this.download.nullfoxDiscarded = true;
           this.download.target.exists = false; this.download.target.size = 0;
+          this.download.currentBytes = this.count; this.download.totalBytes = this.count;
+          this.download.hasProgress = true;
           this.download._notifyChange(); return;
         } catch (error) {
           if (this._canceled || this.download._promiseCanceled || error.nonRetryable || attempt >= policy.retries) throw error;

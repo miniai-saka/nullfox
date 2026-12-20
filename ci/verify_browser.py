@@ -28,12 +28,19 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         requests_seen.append((self.path, self.headers.get('Range', '')))
         if self.path == '/page':
-            body = b'<!doctype html><title>Nullfox network fixture</title><p>normal-network-ok</p>'
+            body = b'<!doctype html><title>Nullfox network fixture</title><p>normal-network-ok</p><a id="external-download" href="/attachment">Download attachment</a>'
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path == '/headers':
+            body = json.dumps({'user-agent': self.headers.get('User-Agent')}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers(); self.wfile.write(body)
             return
         if self.path in {'/not-found', '/unavailable'}:
             self.send_error(404 if self.path == '/not-found' else 503)
@@ -41,10 +48,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         seen = sum(path == self.path for path, _ in requests_seen)
         start = int(self.headers.get('Range', 'bytes=0-').split('=')[1].split('-')[0])
         if self.path == '/ignored-range': start = 0
-        partial = self.path != '/file' and seen == 1
+        partial = self.path not in {'/file', '/attachment', '/saved-attachment', '/declined-attachment'} and seen == 1
         self.send_response(206 if start else 200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Content-Length', str(len(BODY) - start))
+        if 'attachment' in self.path:
+            self.send_header('Content-Disposition', f'attachment; filename="nullfox{self.path.replace("/", "-")}.bin"')
         if self.path != '/restart': self.send_header('ETag', '"nullfox-fixture-v1"')
         if start: self.send_header('Content-Range', f'bytes {start}-{len(BODY)-1}/{len(BODY)}')
         self.end_headers()
@@ -74,6 +83,10 @@ def driver_configuration(application):
     options.set_preference('browser.newtabpage.enabled', False)
     options.set_preference('app.normandy.enabled', False)
     options.set_preference('services.settings.server', '')
+    options.set_preference('browser.download.folderList', 2)
+    options.set_preference('browser.download.dir', str(ROOT / 'build/browser-download-tests'))
+    options.set_preference('browser.download.useDownloadDir', True)
+    options.set_preference('browser.helperApps.neverAsk.saveToDisk', 'application/octet-stream')
     logs = ROOT / 'build/ci-logs'; logs.mkdir(parents=True, exist_ok=True)
     service = Service(executable_path=str(executable),
                       service_args=['--allow-system-access', '--log', 'trace'],
@@ -137,6 +150,52 @@ def websocket(driver, url, bypass_filter=False):
       finally { if (bypass) vpn.proxy.registerFilter(vpn,0); }
     ''', url, bypass_filter)
 
+def attachment_result(driver, suffix):
+    return chrome_async(driver, '''
+      const {Downloads}=ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+      const entries=await(await Downloads.getList(Downloads.ALL)).getAll();
+      const d=entries.findLast(value=>value.source.url.endsWith(args[0]));
+      if (!d || !d.stopped) return null;
+      return {ok:d.succeeded,canceled:d.canceled,discarded:!!d.nullfoxDiscarded,hashes:d.nullfoxHashes,
+        exists:await IOUtils.exists(d.target.path),bytes:d.currentBytes,error:d.error?.message};
+    ''', suffix)
+
+
+def click_attachment(driver, base, suffix):
+    from selenium.webdriver.support.ui import WebDriverWait
+    driver.set_context('content'); driver.get(base + '/page')
+    driver.execute_script('document.getElementById("external-download").setAttribute("href",arguments[0]);', suffix)
+    driver.find_element('id', 'external-download').click()
+    driver.set_context('chrome')
+    return WebDriverWait(driver, 20).until(lambda current: attachment_result(current, suffix))
+
+
+def check_user_agent_ui(driver, base):
+    from selenium.webdriver.support.ui import WebDriverWait
+    driver.set_context('chrome')
+    baseline = json.loads(fetch_text(driver, base + '/headers'))['user-agent']
+    for mode in ('custom', 'firefox', 'default'):
+        driver.set_context('content'); driver.get('chrome://nullfox/content/settings.xhtml')
+        WebDriverWait(driver, 15).until(lambda current: current.find_element('id', 'ua-mode'))
+        if mode == 'default':
+            driver.find_element('id', 'ua-reset').click()
+        else:
+            driver.execute_script('''
+              const mode=document.getElementById("ua-mode");mode.value=arguments[0];mode.dispatchEvent(new Event("change"));
+              document.getElementById("ua-custom").value="Nullfox-CI/1.0";
+              document.getElementById("user-agent-form").requestSubmit();
+            ''', mode)
+            assert driver.find_element('id', 'ua-custom').is_enabled() == (mode == 'custom')
+        driver.set_context('chrome')
+        actual = json.loads(fetch_text(driver, base + '/headers'))['user-agent']
+        if mode == 'custom': assert actual == 'Nullfox-CI/1.0', 'Custom HTTP User-Agent was not applied'
+        elif mode == 'firefox': assert actual.endswith('Firefox/' + driver.capabilities['browserVersion'].split('.')[0] + '.0'), 'Firefox compatibility User-Agent was not applied'
+        else: assert actual == baseline, 'Default User-Agent was not restored'
+        driver.set_context('content'); driver.get(base + '/page')
+        assert driver.execute_script('return navigator.userAgent') == actual, 'HTTP and navigator User-Agent differ'
+    driver.set_context('chrome')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--application', type=Path, default=ROOT / 'build/application')
@@ -195,12 +254,34 @@ def main():
         assert wss.get('message') == 'nullfox-wss', f'Normal WSS failed: {wss}'
         driver.execute_script('''
           const {NullfoxDownloads} = ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
-          NullfoxDownloads.confirmDiscard = () => true;
+          NullfoxDownloads._ciConfirmations=0;
+          NullfoxDownloads.confirmDiscard = () => {NullfoxDownloads._ciConfirmations++; return true;};
           Services.prefs.setBoolPref("nullfox.downloads.null", true);
           Services.prefs.setStringPref("nullfox.downloads.hashes", '["SHA-256","MD5","BLAKE3-256"]');
           Services.prefs.setIntPref("nullfox.downloads.backoffMs",100);
         ''')
         target_root = ROOT / 'build/browser-download-tests'; target_root.mkdir(exist_ok=True)
+        phase('Testing browser attachments, warning acceptance, cancellation, and regular saving')
+        base = f'http://127.0.0.1:{server.server_port}'
+        attachment = click_attachment(driver, base, '/attachment')
+        assert attachment['ok'] and attachment['discarded'] and not attachment['exists'], f'Attachment null sink failed: {attachment}'
+        assert attachment['bytes'] == len(BODY), f'Final attachment byte count differs: {attachment}'
+        assert attachment['hashes']['SHA-256'] == hashlib.sha256(BODY).hexdigest(), 'Attachment body hash differs'
+        assert driver.execute_script('return ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs").NullfoxDownloads._ciConfirmations') == 1, 'The attachment warning was not requested exactly once'
+        driver.execute_script('''
+          const {NullfoxDownloads:d}=ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
+          d.confirmDiscard=()=>false;
+        ''')
+        declined = click_attachment(driver, base, '/declined-attachment')
+        assert declined['canceled'] and not declined['ok'] and not declined['exists'], f'Declined attachment was not canceled: {declined}'
+        driver.execute_script('''
+          const {NullfoxDownloads:d}=ChromeUtils.importESModule("resource:///modules/NullfoxDownloads.sys.mjs");
+          d.confirmDiscard=()=>true; Services.prefs.setBoolPref("nullfox.downloads.null",false);
+        ''')
+        saved = click_attachment(driver, base, '/saved-attachment')
+        assert saved['ok'] and saved['exists'] and not saved['discarded'], f'Regular attachment saving failed: {saved}'
+        assert saved['hashes']['SHA-256'] == hashlib.sha256(BODY).hexdigest(), 'Saved attachment hash differs'
+        driver.execute_script('Services.prefs.setBoolPref("nullfox.downloads.null",true);')
         for path in ['/file', '/resume', '/restart', '/ignored-range']:
             phase(f'Testing null download: {path}')
             target = str(target_root / path[1:])
@@ -307,6 +388,8 @@ def main():
         WebDriverWait(driver, 15).until(lambda page: len(page.find_elements('css selector', '#hashes input')) == 18)
         assert driver.find_element('id','null-mode').get_attribute('role') == 'switch', 'Null toggle is missing'
         assert len(driver.find_elements('css selector','#hashes input')) == 18, 'Hash controls missing'
+        phase('Testing User-Agent settings against HTTP headers and navigator.userAgent')
+        check_user_agent_ui(driver, base)
         phase('Browser integration passed: normal DNS/HTTPS/WSS, null downloads, multi-hash, retries/timeouts, direct DNS/UDP/TCP/WSS blocking, networking restoration, and settings.' +
               (' Positive broker routing deferred until the native guard is rebuilt.' if args.skip_native_routing else ' SOCKS remote DNS and WSS verified.') +
               (' Locale checks deferred until the multi-locale build.' if args.skip_locale_check else ' All bundled locales and Japanese UI resources verified.'))

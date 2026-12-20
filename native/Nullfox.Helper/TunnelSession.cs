@@ -62,17 +62,25 @@ internal static class TunnelSession
         await using var tunnel = await L2.Engine.L2tpTunnel.ConnectAsync(connection, local, endpoint, _ => { }, handshake.Token);
         using var ppp = new L2.Engine.PppSession(tunnel, connection, _ => { });
         var config = await ppp.NegotiateAsync(handshake.Token);
+        PacketDiagnostics? diagnostics = request.Diagnostics ? new(config.Address) : null;
         using var stack = await StackBridge.StartAsync(request, config.Address, config.Dns, lifetime.Token);
-        Task send = stack.ReadPacketsAsync((packet, _, _) => ppp.SendIpv4(packet), lifetime.Token);
+        Task send = stack.ReadPacketsAsync((packet, _, _) => { diagnostics?.Sent(packet); ppp.SendIpv4(packet); }, lifetime.Token);
         Task receive = ReceiveAsync();
         Task maintain = MaintainAsync();
         await FinishAsync([send, receive, maintain], lifetime);
         async Task ReceiveAsync() {
-            while (!lifetime.IsCancellationRequested) stack.WritePacket((await ppp.ReceiveIpv4Async(lifetime.Token)).Span);
+            while (!lifetime.IsCancellationRequested) {
+                var packet = await ppp.ReceiveIpv4Async(lifetime.Token);
+                diagnostics?.Received(packet.Span); stack.WritePacket(packet.Span);
+            }
         }
         async Task MaintainAsync() {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            while (await timer.WaitForNextTickAsync(lifetime.Token)) ppp.Tick(Environment.TickCount64);
+            int ticks = 0;
+            while (await timer.WaitForNextTickAsync(lifetime.Token)) {
+                ppp.Tick(Environment.TickCount64);
+                if (++ticks % 5 == 0) diagnostics?.Summary();
+            }
         }
     }
 

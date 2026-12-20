@@ -4,6 +4,7 @@ EXTRA_JS_MODULES += [
     "NullfoxExternalSink.sys.mjs",
     "NullfoxPolicy.sys.mjs",
     "NullfoxService.sys.mjs",
+    "NullfoxUserAgent.sys.mjs",
 ]
 XPCOM_MANIFESTS += ["components.conf"]
 JAR_MANIFESTS += ["jar.mn"]

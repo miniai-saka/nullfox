@@ -114,10 +114,12 @@ def apply_test_overlay(application):
     archive = application / 'browser/omni.ja'
     updated = archive.with_suffix('.updated')
     replacements = {'modules/' + path.name: path for path in (ROOT / 'firefox').glob('Nullfox*.sys.mjs')}
+    replacements.update({'chrome/nullfox/content/' + name: ROOT / 'firefox' / name
+                         for name in ('settings.xhtml', 'settings.css', 'settings.mjs')})
     with zipfile.ZipFile(archive) as source, zipfile.ZipFile(updated, 'w') as target:
-        missing = replacements.keys() - set(source.namelist())
-        if missing:
-            raise RuntimeError(f'Missing runtime modules: {sorted(missing)}')
+        names = set(source.namelist())
+        if 'modules/NullfoxService.sys.mjs' not in names or 'modules/NullfoxDownloads.sys.mjs' not in names:
+            raise RuntimeError('The artifact does not contain the Nullfox browser modules')
         for info in source.infolist():
             if info.filename.startswith(('jsloader/', 'jssubloader/')):
                 continue
@@ -126,6 +128,8 @@ def apply_test_overlay(application):
             else:
                 with source.open(info) as entry, target.open(info, 'w') as output:
                     shutil.copyfileobj(entry, output)
+        for name in replacements.keys() - names:
+            target.writestr(name, replacements[name].read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     updated.replace(archive)
     print('Testing current JavaScript modules on the retained compiled runtime; no binary is published by this test.', flush=True)
 
@@ -144,8 +148,6 @@ def main():
         command = [python_path(), '-I', '-u', ROOT / 'ci/verify_browser.py', '--application', application]
         if args.overlay_current_sources:
             apply_test_overlay(application)
-            command.append('--skip-locale-check')
-            command.append('--skip-native-routing')
         run(command,
             'browser-integration', 900, 240)
 

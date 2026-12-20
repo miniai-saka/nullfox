@@ -2,6 +2,7 @@
 import { NullfoxService as vpn } from "resource:///modules/NullfoxService.sys.mjs";
 import { HASHES } from "resource:///modules/NullfoxPolicy.sys.mjs";
 import { NullfoxDownloads } from "resource:///modules/NullfoxDownloads.sys.mjs";
+import { NullfoxUserAgent } from "resource:///modules/NullfoxUserAgent.sys.mjs";
 
 const $ = id => document.getElementById(id);
 let selected = "";
@@ -75,4 +76,21 @@ for (const [key, value] of Object.entries({ retries: policy.retries, backoffMs: 
     Services.prefs.savePrefFile(null);
   });
 }
+function refreshUserAgent() {
+  const value = NullfoxUserAgent.settings();
+  $("ua-mode").value = value.mode; $("ua-custom").value = value.custom;
+  $("ua-custom").disabled = value.mode !== "custom";
+  $("ua-current").value = value.current;
+}
+$("ua-mode").addEventListener("change", () => { $("ua-custom").disabled = $("ua-mode").value !== "custom"; });
+$("user-agent-form").addEventListener("submit", event => {
+  event.preventDefault(); act(() => {
+    NullfoxUserAgent.apply($("ua-mode").value, $("ua-custom").value);
+    refreshUserAgent(); feedback("User-Agentの設定を適用しました。");
+  });
+});
+$("ua-reset").addEventListener("click", () => act(() => {
+  NullfoxUserAgent.apply("default"); refreshUserAgent(); feedback("User-Agentを既定値に戻しました。");
+}));
+refreshUserAgent();
 refresh(); showProfile($("profiles").value);

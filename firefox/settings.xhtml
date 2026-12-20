@@ -12,7 +12,7 @@
 <body>
 <main>
   <header><h1>Nullfox の設定</h1><p>VPN接続とダウンロードの動作を管理します。</p></header>
-  <nav aria-label="設定の項目"><a href="#vpn">VPN</a><a href="#downloads">ダウンロード</a></nav>
+  <nav aria-label="設定の項目"><a href="#vpn">VPN</a><a href="#downloads">ダウンロード</a><a href="#user-agent">User-Agent</a></nav>
   <section id="vpn" aria-labelledby="vpn-title">
     <h2 id="vpn-title">VPN</h2>
     <p>Firefoxの通信をVPNに転送します。OSの既定ゲートウェイは変更しません。VPNの利用中はWebRTC・HTTP/3・WebTransportを停止し、DNSもVPN内で解決します。</p>
@@ -70,6 +70,19 @@
       <label for="failedFiles">エラーファイルの処理</label><select id="failedFiles"><option value="keep">部分ファイルを維持</option><option value="delete">部分ファイルを削除</option><option value="quarantine">.failed に変更して保持</option></select>
     </div>
     <p class="hint">リトライは指数バックオフとジッターを使います。再開できないGET転送は最初から取得し直します。nullモードの再開状態はメモリー内だけに保持し、ブラウザー終了時に破棄します。</p>
+  </section>
+  <section id="user-agent" aria-labelledby="user-agent-title">
+    <h2 id="user-agent-title">User-Agent</h2>
+    <p>Webサイトへ送信するブラウザー識別情報を変更します。既定値に戻すと標準の設定を使用します。</p>
+    <form id="user-agent-form">
+      <div class="fields">
+        <label for="ua-mode">使用するUser-Agent</label>
+        <select id="ua-mode"><option value="default">既定値</option><option value="firefox">Firefox互換</option><option value="custom">カスタム</option></select>
+        <label for="ua-custom">カスタムの値</label><input id="ua-custom" type="text" maxlength="512" autocomplete="off" spellcheck="false" />
+        <label for="ua-current">現在のUser-Agent</label><textarea id="ua-current" rows="3" readonly="readonly"></textarea>
+      </div>
+      <div class="toolbar"><button id="ua-save" type="submit" class="primary">適用</button><button id="ua-reset" type="button">既定値に戻す</button></div>
+    </form>
   </section>
   <p id="feedback" role="alert" aria-live="assertive"></p>
 </main>
